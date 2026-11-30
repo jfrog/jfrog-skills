@@ -28,3 +28,14 @@ e2e/.pytest_cache/
 
 # Local CI log dumps. Not part of the repo.
 .ci-investigation/
+
+# Local Plugin Eval runs (eval/run_local.py): run output, WEP's generated files,
+# the plugin copy, and the license and Wingman env files it reads.
+eval/runs/
+eval/.plugin/
+eval/.definition.local.json
+eval/version_manifest.json
+eval/artifact_index.json
+eval/resolved_definitions/
+*.lic
+eval/*.env

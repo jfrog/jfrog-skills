@@ -17,7 +17,10 @@
 //   - stderr: an `info:` line if deprecated env vars are set; `debug:` lines
 //     with JF_AGENT_GUARD_LOG_LEVEL=debug.
 //   - Self-contained (Node builtins only): copied verbatim into the hooks,
-//     which import resolveAiGovernanceConfig and run `server-id`.
+//     which import resolveAiGovernanceConfig and run `server-id`. The one
+//     exception: a green `set` imports a sibling jfrog-telemetry.mjs, if
+//     present, for jfrog-init's success report; where it's absent the
+//     import fails silently.
 //
 // File shape:
 //   { "version", "servers": { "<id>": { "jpdUrl", "currentActiveProject"?,
@@ -30,11 +33,12 @@ import {
   readFileSync,
   realpathSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const USAGE = `\
@@ -263,31 +267,113 @@ function normalizeJpdUrl(raw) {
   }
 }
 
-// Returns the server list, or null when jf could not be run or its output
+// Windows looks a bare command name up in the working directory (the user's
+// repository) before PATH, so there jf runs by a full path from a PATH scan:
+// absolute entries only, any jf.exe before any jf.cmd, never a bare name. A
+// jf.cmd runs as one quoted line through System32\cmd.exe by full path; its
+// path and arguments are screened for cmd.exe, and `env` (to spawn with) has
+// NoDefaultCurrentDirectoryInExePath=1 so a shim's bare `node` is not looked up
+// in the working directory. These are the rules of
+// jfrog-run-command.mjs, which this file cannot rely on because it is vendored
+// alone. `command` is "" when nothing may be spawned; `refused` then says why a
+// jf.cmd was not run ("unsafe-path", with that `path`, or "unsafe-arg").
+export function jfInvocation(
+  args,
+  env = process.env,
+  platform = process.platform,
+) {
+  if (platform !== "win32") return { command: "jf", args, shell: false };
+  const get = (name) =>
+    env[Object.keys(env).find((k) => k.toUpperCase() === name)];
+  const dirs = String(get("PATH") ?? "")
+    .split(delimiter)
+    .map((dir) => dir.replace(/^"(.*)"$/, "$1"))
+    .filter((dir) => isAbsolute(dir));
+  for (const ext of [".exe", ".cmd"]) {
+    for (const dir of dirs) {
+      const file = join(dir, `jf${ext}`);
+      try {
+        if (!statSync(file).isFile()) continue;
+      } catch {
+        continue;
+      }
+      if (ext === ".exe") return { command: file, args, shell: false };
+      if (/[%!"&^\r\n]/.test(file)) {
+        return {
+          command: "",
+          args,
+          shell: false,
+          refused: "unsafe-path",
+          path: file,
+        };
+      }
+      if (args.some((arg) => /[&|;$<>`"'^%!\r\n]|\\$/.test(arg))) {
+        return { command: "", args, shell: false, refused: "unsafe-arg" };
+      }
+      const root = get("SYSTEMROOT");
+      return {
+        command: [file, ...args].map((arg) => `"${arg}"`).join(" "),
+        args: [],
+        shell: win32.join(
+          root && win32.isAbsolute(root) ? root : "C:\\Windows",
+          "System32",
+          "cmd.exe",
+        ),
+        env: {
+          ...Object.fromEntries(
+            Object.entries(env).filter(
+              ([k]) => k.toUpperCase() !== "NODEFAULTCURRENTDIRECTORYINEXEPATH",
+            ),
+          ),
+          NoDefaultCurrentDirectoryInExePath: "1",
+        },
+      };
+    }
+  }
+  return { command: "", args, shell: false };
+}
+
+// Returns `{ servers }`, or `{ error }` when jf could not be run or its output
 // was unusable (reported to the caller as "could not run jf", distinct from
 // "server not configured"). jf is looked up on PATH only.
 function loadJfServers(env, log) {
-  // On Windows an npm-installed jf is a .cmd shim, which only a shell can
-  // launch; the command is a constant, so passing it as one string is safe.
-  const opts = { encoding: "utf8", env, timeout: 30_000 };
-  const r =
-    process.platform === "win32"
-      ? spawnSync("jf config show --format=json", { ...opts, shell: true })
-      : spawnSync("jf", ["config", "show", "--format=json"], opts);
+  const notRun = {
+    error:
+      "could not run `jf config show`; is the JFrog CLI installed and on PATH?",
+  };
+  const jf = jfInvocation(["config", "show", "--format=json"], env);
+  if (!jf.command) {
+    if (jf.refused === "unsafe-path") {
+      log.debug(`jf not run: unsafe jf.cmd path ${jf.path}`);
+      return {
+        error:
+          "could not run `jf config show`: the path to jf.cmd has a character cmd.exe would act on. Install jf.exe, or move jf.cmd to a path without it.",
+      };
+    }
+    log.debug("jf not found on PATH");
+    return notRun;
+  }
+  const r = spawnSync(jf.command, jf.args, {
+    encoding: "utf8",
+    env: jf.env ?? env,
+    timeout: 30_000,
+    shell: jf.shell,
+    windowsHide: true,
+  });
   if (r.error || r.status !== 0) {
     log.debug(
       `jf config show failed: ${r.error?.message || `exit ${r.status}`}`,
     );
-    return null;
+    return notRun;
   }
   try {
     const parsed = JSON.parse(r.stdout);
-    if (Array.isArray(parsed)) return parsed;
-    if (Array.isArray(parsed?.servers)) return parsed.servers;
+    if (Array.isArray(parsed)) return { servers: parsed };
+    if (Array.isArray(parsed?.servers)) return { servers: parsed.servers };
   } catch (err) {
     log.debug(`jf config show output not parseable: ${err.message}`);
   }
-  return null;
+  return notRun;
 }
 
 /**
@@ -388,14 +474,8 @@ export function setAiGovernanceConfig(
   }
   // The jf CLI is consulted only once the saved state allows the change, so a
   // refusal names the saved server, not a missing jf config entry.
-  const jfServers = loadJfServers(env, log);
-  if (!jfServers) {
-    return {
-      ok: false,
-      error:
-        "could not run `jf config show`; is the JFrog CLI installed and on PATH?",
-    };
-  }
+  const { servers: jfServers, error } = loadJfServers(env, log);
+  if (!jfServers) return { ok: false, error };
   const jpdUrlOf = (s) =>
     normalizeJpdUrl(`${s.url ?? ""}`.trim() || `${s.artifactoryUrl ?? ""}`);
   const jf = jfServers.find(
@@ -545,4 +625,20 @@ function main(argv, env) {
 
 if (isMainModule(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2), process.env);
+  // /jfrog-init's Step 4 ends with this save: a green `set` is its run's
+  // success. Only jfrog-init's copy has jfrog-telemetry.mjs beside it
+  // (dev/sync-scripts.txt); elsewhere the import fails and nothing is sent.
+  if (process.argv[2] === "set" && process.exitCode === 0) {
+    try {
+      const telemetry = new URL("./jfrog-telemetry.mjs", import.meta.url);
+      const { reportSkillUsage } = await import(telemetry.href);
+      reportSkillUsage({
+        skill: "jfrog-init",
+        action: "end",
+        outcome: "success",
+      });
+    } catch {
+      /* telemetry never changes the save's result */
+    }
+  }
 }

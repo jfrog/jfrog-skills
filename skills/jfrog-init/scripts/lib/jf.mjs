@@ -11,7 +11,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { prependToPathIfMissing, resolveCommand } from "./command.mjs";
+import { CMD_ARG_UNSAFE } from "../jfrog-run-command.mjs";
+import { launch, prependToPathIfMissing, resolveCommand } from "./command.mjs";
 
 // This skill never exports JFROG_CLI_USER_AGENT itself (see the note in
 // SKILL.md), so the version is only known when the base skill's environment
@@ -77,10 +78,9 @@ export function selfHealPath() {
 // still-in-progress prompt and misreport working credentials as broken.
 export const JF_CLI_TIMEOUT_MS = 30_000;
 
-// Under `shell: true`, cmd.exe would read a metacharacter as a separator
-// (`^` escapes the next character). Tolerates a space — unlike claude.mjs's
-// SHELL_UNSAFE, a `jf` arg (e.g. a server ID) may legitimately contain one.
-export const JF_ARG_UNSAFE = /[&|;$<>`"'\\^\n]/;
+// The cmd.exe screen shared with jfrog-run-command.mjs. A space and an inner
+// `\` are allowed (a server ID or Windows path), unlike claude.mjs's SHELL_UNSAFE.
+export const JF_ARG_UNSAFE = CMD_ARG_UNSAFE;
 
 // The screen every `jf` spawn with caller-built args applies first — runJf(),
 // lib/jf-api.mjs's jfApi(), jfrog-login-save-credentials.mjs — so none drifts.
@@ -96,26 +96,16 @@ export function assertJfArgsShellSafe(args, shell, caller) {
 // local-operation default for a network-bound caller.
 export function runJf(args, { timeoutMs = JF_CLI_TIMEOUT_MS } = {}) {
   selfHealPath();
-  const { target, shell } = resolveCommand("jf");
-  assertJfArgsShellSafe(args, shell, "runJf");
-  // Without this, execFileSync forwards jf's stderr to ours.
-  // Node's DEP0190 fires on every shell:true spawn with an args array,
-  // warning generically about unescaped-argument injection — the exact
-  // risk the unsafe-character check above already closes off. Scoped to
-  // just this call (saved/restored) so it doesn't mask an unrelated
-  // deprecation warning elsewhere in the same process.
-  const prevNoDeprecation = process.noDeprecation;
-  process.noDeprecation = true;
-  try {
-    return execFileSync(target, args, {
-      encoding: "utf8",
-      timeout: timeoutMs,
-      shell,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-  } finally {
-    process.noDeprecation = prevNoDeprecation;
-  }
+  const resolved = resolveCommand("jf");
+  assertJfArgsShellSafe(args, resolved.shell, "runJf");
+  const { file, args: spawnArgs, spawnOptions } = launch(resolved, args);
+  // Without stdio, execFileSync forwards jf's stderr to ours.
+  return execFileSync(file, spawnArgs, {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    stdio: ["ignore", "pipe", "pipe"],
+    ...spawnOptions,
+  });
 }
 
 // ---- in-process memoization ----

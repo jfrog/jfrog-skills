@@ -29,13 +29,14 @@
 //
 // Set JF_AGENT_GUARD_DEBUG=true for verbose tracing on stderr.
 
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { homedir } from "node:os";
 import { join, delimiter } from "node:path";
 import process from "node:process";
 
 import { resolveAiGovernanceConfig } from "./jfrog-ai-governance-config.mjs";
+import { commandInvocation } from "./jfrog-run-command.mjs";
 
 // Global `fetch` requires Node.js 18+.
 const MIN_NODE_MAJOR = 18;
@@ -81,9 +82,7 @@ const JF_CREDENTIAL_ENV = [
   "JF_PASSWORD",
 ];
 const JF_HOME_BIN_DIR = join(homedir(), ".jfrog", "bin");
-const JF_HOME_BINS = (
-  process.platform === "win32" ? ["jf.exe", "jf.cmd", "jf.bat"] : ["jf"]
-).map((name) => join(JF_HOME_BIN_DIR, name));
+const JF_HOME_BIN = join(JF_HOME_BIN_DIR, "jf");
 
 const debugEnabled = process.env.JF_AGENT_GUARD_DEBUG === "true";
 const debug = (message) => {
@@ -210,72 +209,35 @@ function resolveFromCliConfig(serverId) {
   };
 }
 
-function resolveJfPath() {
+// Not Windows: PATH, then the ~/.jfrog/bin fallback.
+function resolvePosixJfPath() {
   const dirs = (process.env.PATH || "").split(delimiter).filter(Boolean);
-  const names =
-    process.platform === "win32"
-      ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
-          .split(";")
-          .map((ext) => "jf" + ext.toLowerCase())
-      : process.env.JF_AGENT_GUARD_TEST_CMD_SHIM === "true"
-        ? ["jf", "jf.cmd", "jf.bat"]
-        : ["jf"];
   for (const dir of dirs) {
-    for (const name of names) {
-      const full = join(dir, name);
-      try {
-        accessSync(
-          full,
-          process.platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK,
-        );
-        return full;
-      } catch {
-        // keep looking
-      }
+    const full = join(dir, "jf");
+    try {
+      accessSync(full, fsConstants.X_OK);
+      return full;
+    } catch {
+      // keep looking
     }
   }
   if (process.env.JF_AGENT_GUARD_NO_SELF_HEAL !== "true") {
-    for (const candidate of JF_HOME_BINS) {
-      try {
-        accessSync(
-          candidate,
-          process.platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK,
-        );
-        return candidate;
-      } catch {
-        // Keep looking for a usable fixed-location fallback.
-      }
+    try {
+      accessSync(JF_HOME_BIN, fsConstants.X_OK);
+      return JF_HOME_BIN;
+    } catch {
+      // No jf in the fixed-location fallback either.
     }
   }
   return "";
 }
 
+const JF_PATH_REFUSED =
+  "refusing shell-unsafe jf: the path to jf.cmd has a character cmd.exe would act on. Install jf.exe, or move jf.cmd to a path without it.";
+const JF_ARG_REFUSED =
+  "refusing shell-unsafe jf: an argument has a character cmd.exe would act on. Install jf.exe, or use a value without it.";
+
 function runJf(args, { timeoutMs, extraEnv, unsetEnv = [], stdio } = {}) {
-  const jfPath = resolveJfPath() || "jf";
-  const needsShell = /\.(cmd|bat)$/i.test(jfPath);
-  let shellCommand;
-  if (needsShell) {
-    // cmd.exe tokenizes the joined command line. Quote the executable so a
-    // path with spaces (e.g. `C:\Program Files\...\jf.cmd`) stays one token,
-    // and reject metacharacters in both the path and the args.
-    // `\` is a Windows path separator — do not treat it as unsafe in jfPath.
-    // Args reject `%` because cmd expands `%VAR%` even inside double quotes
-    // (a URL like `https://jpd.example/%2F` would mutate before jf saw
-    // --url). Backslash is safe inside these quoted cmd.exe arguments and is
-    // needed for Windows client-certificate paths.
-    const unsafe =
-      /[&|;$<>`"'%^!\r\n]/.test(jfPath) ||
-      args.some((a) => /[&|;$<>`"'%^!\r\n]/.test(a));
-    if (unsafe) {
-      const err = new Error("refusing shell-unsafe jf argument");
-      err.code = "EINVAL";
-      throw err;
-    }
-    // Build one fully quoted command string. Passing an args array together
-    // with shell:true is deprecated in recent Node versions and would still
-    // rely on Node's unescaped space-joining.
-    shellCommand = [`"${jfPath}"`, ...args.map((a) => `"${a}"`)].join(" ");
-  }
   const childEnv = { ...process.env };
   for (const name of unsetEnv) delete childEnv[name];
   Object.assign(childEnv, extraEnv);
@@ -285,16 +247,33 @@ function runJf(args, { timeoutMs, extraEnv, unsetEnv = [], stdio } = {}) {
     stdio: stdio ?? ["ignore", "pipe", "pipe"],
     env: childEnv,
   };
-  if (needsShell) {
-    return execSync(shellCommand, {
-      ...options,
-      shell:
-        process.platform === "win32"
-          ? process.env.ComSpec || "cmd.exe"
-          : "/bin/sh",
-    });
+  if (process.platform !== "win32") {
+    return execFileSync(resolvePosixJfPath() || "jf", args, options);
   }
-  return execFileSync(jfPath, args, options);
+  const jf = commandInvocation(
+    "jf",
+    args,
+    childEnv,
+    "win32",
+    process.env.JF_AGENT_GUARD_NO_SELF_HEAL === "true" ? [] : [JF_HOME_BIN_DIR],
+  );
+  if (!jf.command) {
+    const err = new Error(
+      jf.refused === "unsafe-path"
+        ? JF_PATH_REFUSED
+        : jf.refused
+          // `%` in a --server-id or URL is refused: cmd.exe expands it even
+          // inside double quotes, so `https://mycompany.jfrog.io/%2F` would
+          // change before jf saw it.
+          ? JF_ARG_REFUSED
+          : "jf not found",
+    );
+    err.code = jf.refused ? "EINVAL" : "ENOENT";
+    err.refused = jf.refused;
+    throw err;
+  }
+  // spawnOptions.env is childEnv plus what a .cmd shim needs.
+  return execFileSync(jf.command, jf.args, { ...options, ...jf.spawnOptions });
 }
 
 function stripUrlUserinfo(baseUrl) {
@@ -647,9 +626,11 @@ try {
     debug(`Unexpected error: ${error?.stack ?? error?.message ?? error}`);
     try {
       unknown(
-        error?.code === "EINVAL"
-          ? "JF CLI argument rejected as shell-unsafe"
-          : "unexpected error",
+        error?.refused === "unsafe-path"
+          ? JF_PATH_REFUSED
+          : error?.code === "EINVAL"
+            ? JF_ARG_REFUSED
+            : "unexpected error",
       );
     } catch (halt) {
       if (halt !== GATE_DONE) throw halt;

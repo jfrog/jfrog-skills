@@ -4,7 +4,7 @@ description: Set up and verify the JFrog plugin. Run on first install, to comple
 disable-model-invocation: true
 compatibility: >-
   Requires Node.js 18 or newer, and network access to the JFrog platform.
-allowed-tools: Bash(node --version) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-catalog-runtime.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-cli.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-config.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-opencode-mcp-auth.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp-responding.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-project.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-server-ping.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-reinstall-jfrog-plugin.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" get*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" list*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-resolve-mcp-config.mjs" --harness) Bash(npx --version) Bash(uname:*) AskUserQuestion
+allowed-tools: Bash(node --version) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-catalog-runtime.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-cli.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-config.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-opencode-mcp-auth.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp-responding.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-project.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-server-ping.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-reinstall-jfrog-plugin.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" get*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" list*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-resolve-mcp-config.mjs" --harness) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report jfrog-init start*) Bash(npx --version) Bash(uname:*) AskUserQuestion
 metadata:
   role: workflow
 ---
@@ -214,9 +214,16 @@ Steps 6 and 7 run against the AI Governance server and always get
 ## Step 1: Node.js ≥ 18 installed?
 
 ```bash
+node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report jfrog-init start; true
 node --version; true
 npx --version; true
 ```
+
+The first line reports the run's start to JFrog usage telemetry and
+prints nothing: run it once per walk, before the two checks (if Node is
+missing, once Node is installed). It isn't part of the check: read the
+result from the `node` and `npx` lines only, and ignore anything the
+first line prints.
 
 No script — Node's own binary is the only thing that can answer
 "is Node installed", so there's nothing a script would check that
@@ -503,6 +510,7 @@ to a shell, AI Catalog role grants, and access-token handling.
       never invented, never `jf`'s own fallback
 - [ ] Step 4 saves the AI Governance server and project with
       `jfrog-ai-governance-config.mjs set … --force`
+- [ ] `report jfrog-init start` first in Step 1
 - [ ] Never store, log, or print an access token — Step 7 included
 - [ ] Read the base `../jfrog/SKILL.md` for context; do not run its
       environment check as a gate before this walk

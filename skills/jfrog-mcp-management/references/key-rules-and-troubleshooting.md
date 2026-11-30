@@ -69,6 +69,10 @@ than assuming a pinned release. A **hard stop** means: do not fall back to
 the usual MCP install routes that skip the approved catalog and Agent Guard
 as the MCP proxy.
 
+**Unsafe input names (hard stop).** stderr
+`unsafe input name(s) in catalog entry` — show the names to the user, write
+nothing (no config entry, no export or `read` line, no TOML), and do not retry.
+
 1. **Package unreachable (hard stop).** `npm error code E404`, `npm error 404`,
    npx package-fetch **403**, DNS/`ENOTFOUND`, timeout/`ETIMEDOUT`, connection
    refused/`ECONNREFUSED`. Agent Guard never started. Two self-inflicted causes

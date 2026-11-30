@@ -31,6 +31,10 @@ On a non-zero Agent Guard exit, classify stderr per
 **hard stop** means: do not fall back to the usual MCP install routes that skip
 the approved catalog and Agent Guard as the MCP proxy.
 
+Before editing a shell startup file (`~/.bashrc`, `~/.zshrc`, `config.fish`),
+read [persisting-env-vars](references/persisting-env-vars.md) and show the user
+the exact line and file; write it only after they confirm.
+
 In code examples below, `<skill_path>` refers to this skill's directory and is
 resolved automatically by the agent. If the agent does not resolve it, determine
 the path by locating this SKILL.md file and using its parent directory.
@@ -332,8 +336,9 @@ Handling: **secrets** (`isSecret=true`) MUST be a value reference, NEVER a raw
 value — never take a secret in chat, echo it, or write it into config.
 **Non-secrets** may be a literal or a reference. For the exact syntax and, on
 shell-based harnesses (Claude Code, Cursor, Codex, Devin, Kiro, OpenCode), how the
-user exports/persists the variable, see the harness file and
-[references/persisting-env-vars.md](references/persisting-env-vars.md). (VS Code
+user exports/persists the variable, see the harness file. On these harnesses you
+MUST read [references/persisting-env-vars.md](references/persisting-env-vars.md)
+before editing a startup file. (VS Code
 prompts for `inputs` values on first start — no shell export.)
 
 ## Step 4: Write the config entry

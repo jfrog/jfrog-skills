@@ -25,21 +25,23 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { jfApi, parseHttpStatus } from "./lib/jf-api.mjs";
 import { isMainModule } from "./lib/jf.mjs";
-import { resolveCommand } from "./lib/command.mjs";
+import { launch, resolveCommand } from "./lib/command.mjs";
 import { SAFE_URL } from "./jfrog-login-save-credentials.mjs";
 
 // Pins stdio so a failing/logging `jf` subprocess can't leak output to
 // this script's own stderr (Node's execFileSync default is to echo the
 // child's stderr live to the parent) — see lib/jf-api.mjs's jfApi() for
 // the full rationale. Still captures both streams via the thrown error's
-// .stdout/.stderr on failure.
-function execFileOpts(timeoutMs) {
-  return {
+// .stdout/.stderr on failure. The args here are constants, so launch()'s
+// cmd.exe screen can only refuse the jf.cmd path.
+function execJf(args, timeoutMs) {
+  const { file, args: spawnArgs, spawnOptions } = launch(resolveCommand("jf"), args);
+  return execFileSync(file, spawnArgs, {
     encoding: "utf8",
     timeout: timeoutMs,
-    shell: process.platform === "win32",
     stdio: ["ignore", "pipe", "pipe"],
-  };
+    ...spawnOptions,
+  });
 }
 
 // `jf api` was added in JFrog CLI 2.100.0 and every request below depends
@@ -55,13 +57,14 @@ function execFileOpts(timeoutMs) {
 // the normal Step 2 → Step 3 walk order.
 function checkJfApiSupport() {
   try {
-    execFileSync("jf", ["api", "--help"], execFileOpts(10_000));
+    execJf(["api", "--help"], 10_000);
     return { ok: true };
   } catch (err) {
     if (err.code === "ENOENT") return { ok: false, reason: "missing" };
+    if (err.code === "EINVAL") return { ok: false, reason: "unsafe-path", detail: err.message };
     let version = "version unknown";
     try {
-      version = execFileSync("jf", ["--version"], execFileOpts(10_000)).trim();
+      version = execJf(["--version"], 10_000).trim();
     } catch {
       // Leave the "version unknown" default.
     }
@@ -84,6 +87,8 @@ export function registerSession(platformUrlRaw) {
   if (!support.ok) {
     if (support.reason === "missing") {
       process.stderr.write("ERROR: jf is not installed\n");
+    } else if (support.reason === "unsafe-path") {
+      process.stderr.write(`ERROR: ${support.detail}\n`);
     } else {
       process.stderr.write(`ERROR: this jf (${support.version}) does not support 'jf api',\n`);
       process.stderr.write("which this login flow requires (JFrog CLI 2.100.0 or later).\n");

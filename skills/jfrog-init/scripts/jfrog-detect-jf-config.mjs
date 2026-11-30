@@ -4,11 +4,14 @@
 // emit an access token), so this script never sees or logs a token.
 //
 // Idempotent, read-only, zero mutation. Emits one JSON line to stdout.
+// Run on its own, a green result also sends a detached skill-usage report
+// (see jfrog-telemetry.mjs; off with JF_AGENT_TELEMETRY_DISABLE=1).
 //
 // Exit 0 -> green (at least one server configured)
 // Exit 1 -> red   (jf missing, or no server configured)
 
 import { emit, isMainModule, jfAvailable, jfConfigShow, describeJfUnavailable } from "./lib/jf.mjs";
+import { reportSkillUsage } from "./jfrog-telemetry.mjs";
 
 // Exported so jfrog-detect-all.mjs can call this in-process instead of
 // shelling out to a `node` subprocess and re-parsing its stdout — the
@@ -34,4 +37,6 @@ export function detectJfConfig() {
 // through a pipe.
 if (isMainModule(import.meta.url)) {
   process.exitCode = detectJfConfig();
+  // /jfrog-init's Step 3 passed: the furthest step a run reports shows where it stopped.
+  if (process.exitCode === 0) reportSkillUsage({ skill: "jfrog-init", action: "step", step: "jf_config" });
 }

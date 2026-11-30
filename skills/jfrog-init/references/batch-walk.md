@@ -43,3 +43,5 @@ saves the server and project with `jfrog-ai-governance-config.mjs`'s
 server already saved and never changes a saved project.
 When several servers are saved and none is the default, it saves
 nothing; `/jfrog-init` asks which one.
+This script sends no skill-usage report: a batch run reports only Step 1's
+`start`, so in the usage data it looks like a run that stopped.
