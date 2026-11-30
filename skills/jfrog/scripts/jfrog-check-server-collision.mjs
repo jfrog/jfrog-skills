@@ -20,6 +20,7 @@
 // login on an unrelated jf/config problem.
 
 import { execFileSync } from "node:child_process";
+import { commandInvocation } from "./jfrog-run-command.mjs";
 
 function normalizeJpdUrl(url) {
   if (!url) return "";
@@ -41,9 +42,12 @@ function normalizeJpdUrl(url) {
 const [serverId, platformUrl] = process.argv.slice(2);
 
 try {
-  const raw = execFileSync("jf", ["config", "show", "--format=json"], {
+  const jf = commandInvocation("jf", ["config", "show", "--format=json"]);
+  if (!jf.command) throw new Error("jf not run");
+  const raw = execFileSync(jf.command, jf.args, {
     encoding: "utf8",
     timeout: 10_000,
+    ...jf.spawnOptions,
   });
   const list = JSON.parse(raw);
   const entry = Array.isArray(list)

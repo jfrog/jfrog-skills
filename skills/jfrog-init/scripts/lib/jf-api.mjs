@@ -6,7 +6,7 @@
 // configured server.
 
 import { execFileSync } from "node:child_process";
-import { resolveCommand } from "./command.mjs";
+import { launch, resolveCommand } from "./command.mjs";
 import { assertJfArgsShellSafe } from "./jf.mjs";
 
 // Matches jf rt ping's own network-call timeout (lib/jf.mjs's
@@ -34,13 +34,17 @@ export function parseHttpStatus(text) {
 // (this function never throws). JSON never passes that screen, so a
 // request body goes in via `input` (stdin, read by `--input -`).
 export function jfApi(args, { input } = {}) {
-  const { target, shell } = resolveCommand("jf");
+  const resolved = resolveCommand("jf");
   try {
-    assertJfArgsShellSafe(args, shell, "jfApi");
-    const stdout = execFileSync(target, ["api", ...args], {
+    assertJfArgsShellSafe(args, resolved.shell, "jfApi");
+    // The child's env goes to launch, which adds what a .cmd shim needs.
+    const { file, args: spawnArgs, spawnOptions } = launch(resolved, ["api", ...args], {
+      ...process.env,
+      CI: "true",
+    });
+    const stdout = execFileSync(file, spawnArgs, {
       encoding: "utf8",
       timeout: JF_API_TIMEOUT_MS,
-      shell,
       input,
       // Node's execFileSync/execSync echo the child's stderr to the
       // parent's own stderr live by default ("stderr by default will be
@@ -51,7 +55,7 @@ export function jfApi(args, { input } = {}) {
       // Pinning stdio here keeps this silent: nothing is inherited,
       // everything is still captured. stdin is piped only to carry `input`.
       stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
-      env: { ...process.env, CI: "true" },
+      ...spawnOptions,
     });
     return { ok: true, stdout, stderr: "" };
   } catch (err) {

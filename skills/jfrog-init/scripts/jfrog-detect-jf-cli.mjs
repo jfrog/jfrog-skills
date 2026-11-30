@@ -6,7 +6,9 @@
 //
 // Idempotent, read-only, zero mutation. Emits one JSON line to stdout,
 // with `reason` set on every red result so callers can tell "missing"
-// apart from "outdated" without string-sniffing `detail`.
+// apart from "outdated" without string-sniffing `detail`. Run on its own,
+// a green result also sends a detached skill-usage report (see
+// jfrog-telemetry.mjs; off with JF_AGENT_TELEMETRY_DISABLE=1).
 //
 // Exit 0 -> green (jf found on PATH and >= MIN_JF_VERSION)
 // Exit 1 -> red   (reason: "missing" — jf not found on PATH — or
@@ -15,6 +17,7 @@
 //                  MIN_JF_VERSION)
 
 import { emit, isMainModule, runJf, seedJfAvailable } from "./lib/jf.mjs";
+import { reportSkillUsage } from "./jfrog-telemetry.mjs";
 
 // Required by Agent Plugins Repositories (Step 6's AI Catalog calls) —
 // see docs.jfrog.com/artifactory/docs/agent-plugins-repositories
@@ -111,4 +114,6 @@ export function detectJfCli() {
 // through a pipe.
 if (isMainModule(import.meta.url)) {
   process.exitCode = detectJfCli();
+  // /jfrog-init's Step 2 passed: the furthest step a run reports shows where it stopped.
+  if (process.exitCode === 0) reportSkillUsage({ skill: "jfrog-init", action: "step", step: "jf_cli" });
 }

@@ -141,16 +141,16 @@ const HARNESS_SIGNALS = [
 // Breaks ties when multiple harness signals fire at once. Walks process
 // ancestry until a candidate name matches, or falls back to static priority.
 // Unix-only (ps); returns [] on failure, which falls through to priority order.
-// On Windows this always returns [] (no `ps`), so a nested harness there
-// (e.g. OpenCode launched from inside Claude Code or Cursor, inheriting
-// CLAUDECODE/CURSOR_TRACE_ID) falls through to the static order below and
-// can be misidentified as claude/cursor instead of opencode — confirmed on
-// a Windows box: `ps` is only a PowerShell alias for Get-Process, invisible
-// to execFileSync, which throws ENOENT exactly as assumed here. Known gap;
-// a real fix needs a Windows-native ancestry lookup (e.g. Win32_Process via
-// Get-CimInstance), which is out of scope for this PR.
+// On Windows this always returns [] without running anything (`ps` is only a
+// PowerShell alias for Get-Process, and a bare `ps` would run a ps.exe from the
+// working directory), so a nested harness there (e.g. OpenCode launched from
+// inside Claude Code or Cursor, inheriting CLAUDECODE/CURSOR_TRACE_ID) falls
+// through to the static order below and can be misidentified as claude/cursor
+// instead of opencode. Known gap; a real fix needs a Windows-native ancestry
+// lookup (e.g. Win32_Process via Get-CimInstance).
 function getAncestorChain(maxDepth = 12) {
   const chain = [];
+  if (process.platform === "win32") return chain;
   let pid = process.ppid;
   for (let i = 0; i < maxDepth && pid > 1; i++) {
     let line;

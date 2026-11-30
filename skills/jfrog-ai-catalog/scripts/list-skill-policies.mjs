@@ -37,11 +37,11 @@
 // spawnSync runs `jf` with shell:false: this script's own path argument
 // always contains a literal "&" (query-string separator), and Node's
 // shell:true + array-args form does not escape arguments — confirmed it
-// silently splits on "&". A customer's `jf` reachable only via a .cmd/.bat
-// shim (not this repo's own jf.exe install) would need shell:true to run
-// at all; that narrower gap is not addressed here.
+// silently splits on "&". On Windows an npm jf.cmd shim is refused: "&" is
+// one of the characters jfrog-run-command.mjs never passes to cmd.exe. Only
+// a jf.exe runs the query.
 
-import { spawnSync } from 'node:child_process';
+import { spawnJfSync } from './jfrog-run-command.mjs';
 
 const PAGE_LIMIT = 250;
 // Pages fetch silently up to this safety cap; hitting it is flagged in the
@@ -184,11 +184,20 @@ function fetchPage(project, serverId, offset) {
   // Flags before the path: a past jf CLI (2.120+) parser regression treated
   // a flag placed after the path as a positional argument (see
   // jfrog-login-register-session.sh) — this order is required, not stylistic.
-  const result = spawnSync('jf', ['api', '--server-id', serverId, path], {
+  const result = spawnJfSync(['api', '--server-id', serverId, path], {
     encoding: 'utf8',
     timeout: 30_000,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  if (result.error?.refused === 'unsafe-path') {
+    throw new PageFailure(
+      'the path to jf.cmd has a character cmd.exe would act on. Install jf.exe, or move jf.cmd to a path without it.'
+    );
+  }
+  // The query string always holds an "&", so a jf.cmd shim always refuses it.
+  if (result.error?.refused) {
+    throw new PageFailure('an argument has a character cmd.exe would act on. Install jf.exe.');
+  }
 
   if (result.error) {
     // spawn itself failed (e.g. `jf` not found) — result.stderr is empty, so

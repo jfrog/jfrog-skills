@@ -93,6 +93,24 @@ and re-run all jobs of the workflow run. Baselines live on the data branch
 edits it by hand. Rules, noise band and scenarios:
 [`docs/design/skill-selection-baselines.md`](docs/design/skill-selection-baselines.md).
 
+## Plugin Eval scenarios
+
+`eval/scenarios/` holds scenarios that play a skill end to end on a harness
+(Claude Code, Cursor) against a Docker JPD, one `<id>.scenario.json` per
+scenario, in the Scenario SDK format from WEP's `plugin-eval/`. `owners.json`
+beside them names the owning team. `eval/jfrog-init.experiment.json` is the
+matrix. Checks match what `SKILL.md` and its references require, using key
+phrases rather than full sentences. The harness sends each user turn as its own
+non-interactive message, so `AskUserQuestion` prompts arrive as plain text.
+
+Validate without a model call, from a WEP checkout:
+`cd $WEP_DIR/plugin-eval && uv run --no-sync python -m scenarios validate <this repo>/eval/scenarios`.
+
+`uv run eval/run_local.py --check-only` checks the prerequisites and prints the
+cell count and an estimate (`--help` lists them). Every cell is a paid model
+run, so the script plays nothing without `--yes`. Local results stay in
+`eval/runs/` and never gate a PR.
+
 ## SKILL.md layout (primacy / recency)
 
 Session invariants / long skills: top `## At a glance (always-read core)` + tail
@@ -134,6 +152,8 @@ copied into each of them. The original lives in `scripts/`; the copies live in
 1. Put it in `scripts/`.
 2. Add a line to `dev/sync-scripts.txt`: `<path under scripts/> <skill> [<skill> ...]`.
 3. Run `make sync-scripts` and commit the copies.
+4. Add `skills/*/scripts/<name> linguist-generated=true` to `.gitattributes`, so
+   the copies are collapsed in diffs.
 
 Never edit a copy. Change the original and sync again. CI fails if:
 
@@ -150,6 +170,40 @@ Sync never deletes anything.
 
 1. Remove the skill from the script's line in `dev/sync-scripts.txt`, or remove the whole line.
 2. Delete the leftover copies by hand.
+
+## Make a skill report usage
+
+A skill can report when a run starts, which steps it passes, and when it
+succeeds, through the shared `scripts/jfrog-telemetry.mjs`: one line of code or
+one command per event. The event is sent in the background, so the skill never
+waits for it. An event carries only the skill name, the event type (start,
+step or end), the step and reason names, the outcome, random run and install
+IDs, the agent, the skills and plugin versions, the OS and, on the generic
+route, the host name of the user's JPD: no file contents, paths or free text.
+Nothing is sent when the user opted out
+(`JF_AGENT_TELEMETRY_DISABLE=1`, `DO_NOT_TRACK=1`, or `telemetry.enabled: false`
+in `~/.jfrog/agents-conf.json`).
+
+JFrog teams: how to add it to a skill is in the internal guide,
+[`docs/guides/skill-usage-telemetry.md`](docs/guides/skill-usage-telemetry.md).
+
+## Run a command from a skill script
+
+On Windows a bare command name (`jf`, `npm`, `npx`, `claude`) is looked up in
+the working directory before `PATH`, and the agent runs skill scripts with the
+user's repository as the working directory. A repository that ships its own
+`jf.exe` or `npm.cmd` would get it run. So on Windows a skill script never
+starts a command by its bare name, with or without a shell.
+
+Start it through the shared `scripts/jfrog-run-command.mjs`, which finds the
+command by full path; its comments say how. On macOS and Linux it changes
+nothing. A skill that does not have the file yet gets it through
+`dev/sync-scripts.txt` (see Shared Scripts above).
+
+A script that is copied out of its skill on its own cannot count on that file
+being beside it and carries its own lookup.
+`tests/scripts/windows-command-lookup.test.mjs` checks such lookups against the
+shared file's rules; add a new one there.
 
 ## Base vs Workflow Skills
 
@@ -198,7 +252,7 @@ the agent's context.
 
 No references to internal JFrog environments, instance names, or specific internal projects/repos/packages/builds are allowed anywhere in this repo. Specifically:
 
-- Never use real internal server names or any specific `*.jfrog.io` instance
+- Never use real internal server names or any specific `*.jfrog.io` instance. Two exceptions: the product's anonymous telemetry endpoint, `pluginmetrics.jfrog.io`, in `scripts/jfrog-telemetry.mjs` and its synced copies under `skills/`, and Wingman's contract fixtures in `tests/fixtures/skill-usage-contract/`, which are copied byte for byte
 - Use generic public packages: `lodash`, `spring-boot-starter-web`, `commons-lang3`, `guava`
 - Use placeholder names for repos: `libs-release-local`, `npm-remote`, `docker-local`
 - Use placeholder instance URLs: `https://mycompany.jfrog.io`

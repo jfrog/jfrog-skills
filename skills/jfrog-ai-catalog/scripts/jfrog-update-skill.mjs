@@ -10,15 +10,17 @@
 // The repo comes from <install-dir>/<slug>/.jfrog/skill-info.json, which any
 // project can commit, so it is untrusted: it must be a plain id and appear in
 // the project's `--allowed-only` listing. No shell is used (spawnSync,
-// shell:false), so a value is only ever one argument. The one exception is npx
-// on Windows (see runNpx).
+// shell:false), so a value is only ever one argument. The exception on Windows
+// is a .cmd (jf, or npx when npm's own script is not beside node):
+// jfrog-run-command.mjs runs it through cmd.exe.
 //
 // Exit: 0 updated | 1 failed | 2 usage error | 3 refused (unsafe or not allowed)
 // On 1 and 3, stderr is one line to show the user. `jf` output passes through.
 
-import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+
+import { spawnJfSync, spawnNpxSync } from './jfrog-run-command.mjs';
 
 const DEFAULT_REGISTRY = 'https://releases.jfrog.io/artifactory/api/npm/coding-agents-npm/';
 const MAX_PAGES = 20;
@@ -108,15 +110,13 @@ function lastErrorLine(text) {
   return lines[lines.length - 1] ?? '';
 }
 
-// Windows runs npx as npx.cmd, which only works through cmd.exe. reject cmd
-// metacharacters in the arguments and pass one quoted command string.
-const CMD_UNSAFE = /[&|;$<>`"'%^!\r\n]/;
-
 function runNpx(args, options) {
-  if (process.platform !== 'win32') return spawnSync('npx', args, options);
-  if (args.some((arg) => CMD_UNSAFE.test(arg))) throw listingError('unsafe argument');
-  const command = ['npx', ...args.map((arg) => `"${arg}"`)].join(' ');
-  return spawnSync(command, { ...options, shell: process.env.ComSpec || 'cmd.exe' });
+  const result = spawnNpxSync(args, options);
+  if (result.error?.refused === 'unsafe-path') {
+    throw listingError('the path to npx.cmd has a character cmd.exe would act on. Move npx.cmd to a path without it.');
+  }
+  if (result.error?.refused) throw listingError('an argument has a character cmd.exe would act on. Use a value without it.');
+  return result;
 }
 
 function fetchPage({ slug, project, serverId }, cursor) {
@@ -168,17 +168,20 @@ function runUpdate(args, repo) {
     ? ['--dry-run', '--quiet']
     : ['--version', 'latest', '--quiet', ...(args['--force'] ? ['--force'] : [])];
   process.stdout.write(`Updating from repo: ${repo}\n`);
-  const result = spawnSync(
-    'jf',
-    [
-      'skills', 'update', args['--slug'],
-      '--server-id', args['--server-id'],
-      ...targetArgs(args),
-      '--repo', repo,
-      ...mode,
-    ],
-    { stdio: 'inherit' },
-  );
+  const result = spawnJfSync([
+    'skills', 'update', args['--slug'],
+    '--server-id', args['--server-id'],
+    ...targetArgs(args),
+    '--repo', repo,
+    ...mode,
+  ], { stdio: 'inherit' });
+  // Say why when cmd.exe would act on the jf.cmd path or an argument.
+  if (result.error?.refused === 'unsafe-arg') {
+    throw new Stop(1, "Could not run the jf CLI: an argument has a character cmd.exe would act on. Install jf.exe, or use a value without it.");
+  }
+  if (result.error?.refused === 'unsafe-path') {
+    throw new Stop(1, "Could not run the jf CLI: the path to jf.cmd has a character cmd.exe would act on. Install jf.exe, or move jf.cmd to a path without it.");
+  }
   if (result.error) throw new Stop(1, 'Could not run the jf CLI');
   // jf's own exit codes must not be read as 2 or 3.
   process.exitCode = result.status === 0 ? 0 : 1;

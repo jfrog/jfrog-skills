@@ -51,6 +51,10 @@ export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh" 
 nvm install --lts && node --version && npx --version
 ```
 
+When it ends with both versions, run Step 1's `report jfrog-init start`
+line from `SKILL.md` once (it needs the Node just installed), then go on
+to Step 2.
+
 **Windows** — install via `winget` (ships by default on Windows 10
 1709+ / Windows 11):
 

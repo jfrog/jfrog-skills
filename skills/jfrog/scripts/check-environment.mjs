@@ -49,6 +49,8 @@ import { homedir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { cmdInvocation, resolveCommandPath } from "./jfrog-run-command.mjs";
+
 // Before anything touches the cache: on Node < 18 there is no global fetch, so
 // the latest-version lookup would fail and cache "unknown" for 24h, which then
 // hides the upgrade offer from the .sh fallback too.
@@ -115,53 +117,40 @@ function versionLt(a, b) {
 
 // ------------------------------------------------------------- jf resolution
 
-// A pure-Node PATH scan (PATHEXT-aware on Windows) so no `which`/`where`
-// binary is needed and no shell parses the lookup.
+// A pure-Node PATH scan so no `which`/`where` binary is needed and no shell
+// parses the lookup. Windows: see jfrog-run-command.mjs.
 function resolveBinaryPath(command) {
+  if (process.platform === "win32") return resolveCommandPath(command);
   const dirs = (process.env.PATH || "").split(delimiter).filter(Boolean);
-  const names =
-    process.platform === "win32"
-      ? (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
-          .split(";")
-          .filter(Boolean)
-          .map((ext) => command + ext.toLowerCase())
-      : [command];
   for (const dir of dirs) {
-    for (const name of names) {
-      const full = join(dir, name);
-      try {
-        // Windows has no POSIX executable bit — F_OK is the best signal there.
-        if (!statSync(full).isFile()) continue;
-        accessSync(
-          full,
-          process.platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK,
-        );
-        return full;
-      } catch {
-        // Not in this PATH entry — keep looking.
-      }
+    const full = join(dir, command);
+    try {
+      if (!statSync(full).isFile()) continue;
+      accessSync(full, fsConstants.X_OK);
+      return full;
+    } catch {
+      // Not in this PATH entry — keep looking.
     }
   }
   return "";
 }
 
-// First X.Y.Z printed by `jf --version`, or "unknown". Node refuses to spawn a
-// Windows `.cmd` shim (the npm-installed jf) without a shell, so that one case
-// goes through cmd.exe with the path quoted; the only argument is a constant.
+// First X.Y.Z printed by `jf --version`, or "unknown". The only argument is a
+// constant, so only an unsafe .cmd path can be refused.
 function jfVersion(jfPath) {
-  const viaShell = /\.(cmd|bat)$/i.test(jfPath);
-  const prevNoDeprecation = process.noDeprecation;
-  process.noDeprecation = true;
-  let result;
-  try {
-    result = spawnSync(viaShell ? `"${jfPath}"` : jfPath, ["--version"], {
-      encoding: "utf8",
-      timeout: 15_000,
-      shell: viaShell,
-    });
-  } finally {
-    process.noDeprecation = prevNoDeprecation;
-  }
+  const jf = jfPath.endsWith(".cmd")
+    ? cmdInvocation(jfPath, ["--version"])
+    : {
+        command: jfPath,
+        args: ["--version"],
+        spawnOptions: { shell: false, windowsHide: true },
+      };
+  if (!jf.command) return "unknown";
+  const result = spawnSync(jf.command, jf.args, {
+    encoding: "utf8",
+    timeout: 15_000,
+    ...jf.spawnOptions,
+  });
   const match = `${result.stdout || ""}`.match(SEMVER);
   return match ? match[0] : "unknown";
 }

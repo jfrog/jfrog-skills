@@ -54,7 +54,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { spawnSync, execFileSync } from "node:child_process";
 import { jfAvailable, invalidateJfAvailableCache, runJf, JF_BIN_DIR } from "./lib/jf.mjs";
-import { commandExists, prependToPathIfMissing, resolveBinaryDir } from "./lib/command.mjs";
+import { commandExists, launchNpm, prependToPathIfMissing, resolveBinaryDir } from "./lib/command.mjs";
 import { MIN_JF_VERSION, isOlderThan } from "./jfrog-detect-jf-cli.mjs";
 
 const MANUAL_INSTALL_CMD = "npm install -g jfrog-cli-v2-jf";
@@ -80,23 +80,34 @@ let npmFailureDetail = "";
 
 // ---------------- Plans A/B: npm ----------------
 
-// Windows resolves `npm` to `npm.cmd`, which Node's spawnSync only finds
-// via `shell: true` — a bare spawnSync("npm", ...) there fails with ENOENT
-// even though npm is genuinely installed. Args here are all static
-// strings (never user input), so shell:true carries no injection risk.
-const NPM_SPAWN_OPTS = { shell: process.platform === "win32" };
+// npm runs by a full path (lib/command.mjs), never a bare name: on Windows that
+// would look in the working directory first. Beside node.exe it runs as node with
+// npm's own script; otherwise it is an npm.cmd or npm.exe from PATH. Args here
+// are all static strings (never user input). `run` is spawnSync or execFileSync.
+function runNpm(args, options, run = spawnSync) {
+  let launched;
+  try {
+    launched = launchNpm(args);
+  } catch (error) {
+    // launchNpm() throws when npm cannot be started (ENOENT, or EINVAL for a refused
+    // npm.cmd). A spawnSync caller reads a failed result; execFileSync callers catch.
+    if (run !== spawnSync) throw error;
+    return { status: null, error, stdout: "", stderr: "" };
+  }
+  const { file, args: spawnArgs, spawnOptions } = launched;
+  return run(file, spawnArgs, { ...options, ...spawnOptions });
+}
 
 function npmInstall(extraArgs = []) {
-  return spawnSync("npm", ["install", "-g", "jfrog-cli-v2-jf", ...extraArgs], {
+  return runNpm(["install", "-g", "jfrog-cli-v2-jf", ...extraArgs], {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 120_000,
     encoding: "utf8",
-    ...NPM_SPAWN_OPTS,
   });
 }
 
 function currentRegistry() {
-  const res = spawnSync("npm", ["config", "get", "registry"], { encoding: "utf8", timeout: 10_000, ...NPM_SPAWN_OPTS });
+  const res = runNpm(["config", "get", "registry"], { encoding: "utf8", timeout: 10_000 });
   return (res.stdout || "").trim();
 }
 
@@ -107,7 +118,7 @@ function currentRegistry() {
 function resolveNpmBinDir() {
   let prefix;
   try {
-    prefix = execFileSync("npm", ["config", "get", "prefix"], { encoding: "utf8", timeout: 10_000, ...NPM_SPAWN_OPTS }).trim();
+    prefix = runNpm(["config", "get", "prefix"], { encoding: "utf8", timeout: 10_000 }, execFileSync).trim();
   } catch {
     return "";
   }

@@ -41,7 +41,7 @@ import {
   selfHealPath,
   urlForServer,
 } from "./lib/jf.mjs";
-import { resolveCommand } from "./lib/command.mjs";
+import { launch, resolveCommand } from "./lib/command.mjs";
 
 // A `jf.cmd` shim runs under a shell, which concatenates arguments unescaped,
 // so everything interpolated into a `jf` argument is screened first.
@@ -67,21 +67,22 @@ export function deriveServerId(platformUrl) {
 // the full rationale. Still captures both streams via the thrown error's
 // .stdout/.stderr on failure.
 // `input`, when given, is written to the child's stdin.
-function execFileOpts(timeoutMs, needsShell, input) {
+function execFileOpts(timeoutMs, spawnOptions, input) {
   return {
     encoding: "utf8",
     timeout: timeoutMs,
-    shell: needsShell,
     stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
     ...(input === undefined ? {} : { input }),
+    ...spawnOptions,
   };
 }
 
 // Every direct `jf` spawn below goes through the same screen as runJf().
 // An optional `input` is written to the child's stdin.
-export function execJf(jfPath, needsShell, args, timeoutMs, input) {
-  assertJfArgsShellSafe(args, needsShell, "saveCredentials");
-  return execFileSync(jfPath, args, execFileOpts(timeoutMs, needsShell, input));
+export function execJf(jfPath, shell, args, timeoutMs, input) {
+  assertJfArgsShellSafe(args, shell, "saveCredentials");
+  const spawn = launch({ command: "jf", target: jfPath, shell }, args);
+  return execFileSync(spawn.file, spawn.args, execFileOpts(timeoutMs, spawn.spawnOptions, input));
 }
 
 export function saveCredentials(platformUrlRaw, sessionUuid) {
@@ -100,13 +101,17 @@ export function saveCredentials(platformUrlRaw, sessionUuid) {
   }
 
   selfHealPath();
-  const { target: jfPath, shell: needsShell } = resolveCommand("jf");
+  const { target: jfPath, shell } = resolveCommand("jf");
 
   try {
-    execJf(jfPath, needsShell, ["--version"], 10_000);
+    execJf(jfPath, shell, ["--version"], 10_000);
   } catch (err) {
     if (err.code === "ENOENT") {
       process.stderr.write("ERROR: jf is not installed\n");
+      return 1;
+    }
+    if (err.code === "EINVAL") {
+      process.stderr.write(`ERROR: ${err.message}\n`);
       return 1;
     }
     // Broken/hung jf: fall through and let the jf api calls below surface
@@ -166,7 +171,7 @@ export function saveCredentials(platformUrlRaw, sessionUuid) {
 
   // Save credentials to jf config (writes to ~/.jfrog/, needs unrestricted filesystem)
   try {
-    execJf(jfPath, needsShell, ["config", "remove", serverId, "--quiet"], 10_000);
+    execJf(jfPath, shell, ["config", "remove", serverId, "--quiet"], 10_000);
   } catch {
     // No existing entry to remove — fine.
   }
@@ -177,14 +182,14 @@ export function saveCredentials(platformUrlRaw, sessionUuid) {
   // Screened before the try so a rejected argument isn't reported below as a
   // sandbox problem.
   try {
-    assertJfArgsShellSafe(addArgs, needsShell, "saveCredentials");
+    assertJfArgsShellSafe(addArgs, shell, "saveCredentials");
   } catch (err) {
     process.stderr.write(`ERROR: ${err.message}\n`);
     return 4;
   }
 
   try {
-    execJf(jfPath, needsShell, addArgs, 15_000, accessToken);
+    execJf(jfPath, shell, addArgs, 15_000, accessToken);
   } catch {
     process.stderr.write("ERROR: Failed to save credentials with jf config add.\n");
     process.stderr.write("This may be caused by sandbox restrictions on ~/.jfrog/ writes.\n");
