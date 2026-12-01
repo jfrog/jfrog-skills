@@ -262,10 +262,10 @@ function runJf(args, { timeoutMs, extraEnv, unsetEnv = [], stdio } = {}) {
       jf.refused === "unsafe-path"
         ? JF_PATH_REFUSED
         : jf.refused
-          // `%` in a --server-id or URL is refused: cmd.exe expands it even
-          // inside double quotes, so `https://mycompany.jfrog.io/%2F` would
-          // change before jf saw it.
-          ? JF_ARG_REFUSED
+          ? // `%` in a --server-id or URL is refused: cmd.exe expands it even
+            // inside double quotes, so `https://mycompany.jfrog.io/%2F` would
+            // change before jf saw it.
+            JF_ARG_REFUSED
           : "jf not found",
     );
     err.code = jf.refused ? "EINVAL" : "ENOENT";
@@ -311,7 +311,8 @@ function sanitizeHint(hint, secrets) {
   for (const secret of secrets) {
     if (secret) text = text.split(secret).join("[redacted]");
   }
-  if (text.length > HINT_MAX_CHARS) text = `${text.slice(0, HINT_MAX_CHARS - 3)}...`;
+  if (text.length > HINT_MAX_CHARS)
+    text = `${text.slice(0, HINT_MAX_CHARS - 3)}...`;
   return text;
 }
 
@@ -408,7 +409,9 @@ async function fetchGatewayPluginEnabled(url, creds) {
     return gatewaySettingFromBody(data);
   } catch (error) {
     const reason =
-      error?.name === "AbortError" ? "timeout" : error?.message ?? "unknown error";
+      error?.name === "AbortError"
+        ? "timeout"
+        : (error?.message ?? "unknown error");
     debug(`Settings request failed: ${reason}`);
     return { ok: false, reason: `settings endpoint unreachable (${reason})` };
   } finally {
@@ -427,12 +430,10 @@ function gatewaySettingFromBody(data) {
   //   - a bare boolean `true` / `false`.
   // Casing: the path segment is snake_case while JFrog JSON bodies are
   // typically camelCase — accept either.
-  const unwrap = (v) =>
-    v !== null && typeof v === "object" ? v?.value : v;
+  const unwrap = (v) => (v !== null && typeof v === "object" ? v?.value : v);
   const container = data?.settings ?? data;
   const named =
-    container?.mcpGatewayPluginEnabled ??
-    container?.mcp_gateway_plugin_enabled;
+    container?.mcpGatewayPluginEnabled ?? container?.mcp_gateway_plugin_enabled;
   // `named` first (explicit key), then the bare wrapper / bare boolean forms.
   const value =
     typeof data === "boolean"
@@ -490,7 +491,9 @@ async function fetchSetting(settingsPath, creds) {
   // "Http Status: NNN" on stderr and the body on stdout.
   const root = normalizePlatformRoot(creds.baseUrl);
   const settingsUrl = root + settingsPath;
-  debug(`Fetching gateway plugin setting via jf api (server '${creds.serverId}')`);
+  debug(
+    `Fetching gateway plugin setting via jf api (server '${creds.serverId}')`,
+  );
   const call = runJfApi(
     [
       "--timeout",
@@ -589,10 +592,8 @@ async function main() {
   // Manual overrides bypass credential resolution and the network call
   // entirely. Checked first, in this order, so a conflicting config fails
   // safe (disabled) rather than silently favoring enablement.
-  const forceDisabled =
-    process.env._JF_AGENT_GUARD_FORCE_DISABLE === "true";
-  const forceEnabled =
-    process.env.JF_AGENT_GUARD_FORCE_ENABLE === "true";
+  const forceDisabled = process.env._JF_AGENT_GUARD_FORCE_DISABLE === "true";
+  const forceEnabled = process.env.JF_AGENT_GUARD_FORCE_ENABLE === "true";
   if (forceDisabled) {
     registryDisabled("forced via _JF_AGENT_GUARD_FORCE_DISABLE");
     return;
