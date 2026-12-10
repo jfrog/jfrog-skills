@@ -69,9 +69,21 @@ trim() {
 
 REPO_KEY="$(trim "$REPO_KEY")"
 
+# Usage report through jfrog-telemetry.mjs beside this script: a fixed step
+# name only, never the value. Prints nothing and never fails the check.
+report_step() {
+  local telemetry
+  telemetry="$(dirname "${BASH_SOURCE[0]}")/jfrog-telemetry.mjs"
+  if [[ -f "$telemetry" ]] && command -v node >/dev/null 2>&1; then
+    node "$telemetry" report skill jfrog-setup-package-managers step "$1" \
+      >/dev/null 2>&1 </dev/null || true
+  fi
+}
+
 # Same charset as APR hooks isSafeRepoKey (repo-types.mjs).
 if [[ ! "$REPO_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ERROR: unsafe ${LABEL}: ${REPO_KEY} (allowed: A-Za-z0-9._-)" >&2
+  report_step value_rejected
   exit 1
 fi
 

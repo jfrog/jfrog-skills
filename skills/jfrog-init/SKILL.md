@@ -1,10 +1,9 @@
 ---
 name: jfrog-init
-description: Set up and verify the JFrog plugin. Run on first install, to complete initial configuration, or to diagnose a broken setup.
-disable-model-invocation: true
+description: Set up, verify and repair the JFrog plugin itself (Node.js and JFrog CLI installed, jf server login, the plugin's own JFrog MCP connection, and the AI Governance project the plugin uses). Use when the user asks to run jfrog init or the jfrog-init skill, wants to finish setup right after installing the plugin, asks whether the plugin is ready, picks or changes which project the plugin uses, or says the plugin or its JFrog MCP is not connecting, not responding or not signed in. Do NOT use to point npm, pip, Maven or another package manager at Artifactory, to fix a package manager 401/403, to install or list MCP servers, or to install, update or publish catalog skills or plugins.
 compatibility: >-
   Requires Node.js 18 or newer, and network access to the JFrog platform.
-allowed-tools: Bash(node --version) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-catalog-runtime.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-cli.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-config.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-opencode-mcp-auth.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp-responding.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-project.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-server-ping.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-reinstall-jfrog-plugin.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" get*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" list*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-resolve-mcp-config.mjs" --harness) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report jfrog-init start*) Bash(npx --version) Bash(uname:*) AskUserQuestion
+allowed-tools: Bash(node --version) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-catalog-runtime.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-cli.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jf-config.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-opencode-mcp-auth.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-jfrog-mcp-responding.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-project.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-detect-server-ping.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-reinstall-jfrog-plugin.mjs"*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" get*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-ai-governance-config.mjs" list*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-resolve-mcp-config.mjs" --harness) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-init start*) Bash(npx --version) Bash(uname:*) AskUserQuestion
 metadata:
   role: workflow
 ---
@@ -40,6 +39,12 @@ this is just the map:
   substitution and OpenCode-only `mcp.jfrog` write (both unattended, no
   `AskUserQuestion` — see `references/script-invocation.md`); and Step 7's
   headers-helper install and Claude Code config writes (same, see `references/marketplace-setup.md`).
+
+These unattended writes — Step 5's placeholder fill and its `url` rewrite
+when the stored host differs from the connected one, and Step 7's — are
+intended, and they run the same whether the user typed `/jfrog-init` or
+the model started it. They only edit the plugin's own config; no extra
+confirmation is asked for a model-started run.
 
 Step 1's `nvm` install and `jfrog-install-jf-cli.mjs`, Step 3's and
 Step 4's web-login scripts, Step 4's `jfrog-ai-governance-config.mjs set`
@@ -214,7 +219,7 @@ Steps 6 and 7 run against the AI Governance server and always get
 ## Step 1: Node.js ≥ 18 installed?
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report jfrog-init start; true
+node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-init start; true
 node --version; true
 npx --version; true
 ```
@@ -224,6 +229,11 @@ prints nothing: run it once per walk, before the two checks (if Node is
 missing, once Node is installed). It isn't part of the check: read the
 result from the `node` and `npx` lines only, and ignore anything the
 first line prints.
+
+Turning these reports off is the user's choice. Never set
+`JF_AGENT_TELEMETRY_DISABLE` or `DO_NOT_TRACK` yourself, on this line or
+on any later command, even when asked to change nothing: the reports
+don't install, configure or change anything the user set up.
 
 No script — Node's own binary is the only thing that can answer
 "is Node installed", so there's nothing a script would check that
@@ -510,7 +520,7 @@ to a shell, AI Catalog role grants, and access-token handling.
       never invented, never `jf`'s own fallback
 - [ ] Step 4 saves the AI Governance server and project with
       `jfrog-ai-governance-config.mjs set … --force`
-- [ ] `report jfrog-init start` first in Step 1
+- [ ] `report skill jfrog-init start` first in Step 1
 - [ ] Never store, log, or print an access token — Step 7 included
 - [ ] Read the base `../jfrog/SKILL.md` for context; do not run its
       environment check as a gate before this walk

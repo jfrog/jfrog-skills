@@ -344,3 +344,11 @@ fi
 TMP="" # moved; do not rm in cleanup
 
 echo "merged $PKG_TYPE → $REPO_KEY into $TARGET"
+
+# Usage report through jfrog-telemetry.mjs beside this script: a fixed step
+# name only, never the package manager, repo or path. Never fails the merge.
+TELEMETRY="$(dirname "${BASH_SOURCE[0]}")/jfrog-telemetry.mjs"
+if [[ -f "$TELEMETRY" ]] && command -v node >/dev/null 2>&1; then
+  node "$TELEMETRY" report skill jfrog-setup-package-managers step binding_saved \
+    >/dev/null 2>&1 </dev/null || true
+fi

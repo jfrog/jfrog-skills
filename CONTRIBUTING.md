@@ -45,9 +45,10 @@ Every row carries `metadata.kind` and `metadata.expected_skill`:
 `null` in `<skill>.near-miss.jsonl`, `"negative"` and `null` in
 `_negatives.jsonl`. The eval uses `kind` to split scores by row type.
 
-A team that adds or changes a skill adds its own selection rows. Skip
-`jfrog-init` (`disable-model-invocation: true`). `make test-contracts`
-fails if a selectable skill is missing a file or is short.
+A team that adds or changes a skill adds its own selection rows. A skill
+that sets `disable-model-invocation: true` is skipped; none does today.
+`make test-contracts` fails if a selectable skill is missing a file or is
+short.
 
 Each positive row is one JSONL object: `example_id`, `input`, and
 `expected_output.tool_invocations` of
@@ -110,6 +111,27 @@ Validate without a model call, from a WEP checkout:
 cell count and an estimate (`--help` lists them). Every cell is a paid model
 run, so the script plays nothing without `--yes`. Local results stay in
 `eval/runs/` and never gate a PR.
+
+In CI, the "Skill scenario eval (WEP)" check,
+`.github/workflows/skill-scenario-eval.yml`, plays the same scenarios through
+WEP's `wep-eval.yml` on pull requests from this repository that are not drafts
+and touch `skills/`, `eval/`, or the workflow and its scripts. A push
+plays only the scenarios whose file or whose skill (`under_test.name`) changed,
+or all of them when the experiment definition or the WEP pin changed, and a
+scenario plays again until all its cells pass; the comment keeps the other
+scenarios' last results. A scenario the PR has not played yet plays only when
+its inputs, or `.github/scripts/plugin-eval-inputs.py`, differ from the base
+branch. Dispatch plays all.
+PRs play Claude and Cursor (about 3 USD for the 8 cells); extra repetitions
+run only by manual dispatch. Each cell has a soft budget of 1 USD, the whole
+run a soft budget of 0.75 USD per cell, both checked before a turn or cell
+starts. The results land in one PR comment,
+updated in place. The run gates on a pass rate of 1.0 (every scored cell must
+pass; a cell a budget or turn cap stopped before it was scored is not counted)
+and a failed gate turns the check red, but the check is not required, so it
+never blocks the merge.
+`.github/scripts/plugin-eval-inputs.py` derives the CI definition from
+`eval/jfrog-init.experiment.json`, so edit only that file.
 
 ## SKILL.md layout (primacy / recency)
 
@@ -185,7 +207,7 @@ Nothing is sent when the user opted out
 in `~/.jfrog/agents-conf.json`).
 
 JFrog teams: how to add it to a skill is in the internal guide,
-[`docs/guides/skill-usage-telemetry.md`](docs/guides/skill-usage-telemetry.md).
+[`docs/guides/plugin-usage-telemetry.md`](docs/guides/plugin-usage-telemetry.md).
 
 ## Run a command from a skill script
 
@@ -252,7 +274,7 @@ the agent's context.
 
 No references to internal JFrog environments, instance names, or specific internal projects/repos/packages/builds are allowed anywhere in this repo. Specifically:
 
-- Never use real internal server names or any specific `*.jfrog.io` instance. Two exceptions: the product's anonymous telemetry endpoint, `pluginmetrics.jfrog.io`, in `scripts/jfrog-telemetry.mjs` and its synced copies under `skills/`, and Wingman's contract fixtures in `tests/fixtures/skill-usage-contract/`, which are copied byte for byte
+- Never use real internal server names or any specific `*.jfrog.io` instance. Two exceptions: the product's anonymous telemetry endpoint, `pluginmetrics.jfrog.io`, in `scripts/jfrog-telemetry.mjs`, its synced copies under `skills/` and the README's Telemetry section, and Wingman's contract fixtures in `tests/fixtures/plugin-usage-contract/` and `tests/fixtures/plugin-lifecycle-contract/` (with their `SOURCE.md`), which are copied byte for byte
 - Use generic public packages: `lodash`, `spring-boot-starter-web`, `commons-lang3`, `guava`
 - Use placeholder names for repos: `libs-release-local`, `npm-remote`, `docker-local`
 - Use placeholder instance URLs: `https://mycompany.jfrog.io`
