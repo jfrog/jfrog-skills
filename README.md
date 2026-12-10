@@ -252,6 +252,39 @@ When your agent receives a JFrog-related request, it reads the skill and matches
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for architecture details.
 
+## Telemetry
+
+Some skills may report a small usage event while they run, so JFrog can see which skills
+are used. This applies whether you install the skills on their own or through a JFrog
+plugin, and is separate from JFrog CLI usage reporting; each has its own switch.
+
+**When it runs.** While a reporting skill runs, sometimes by having the agent run one short
+command. The event is sent from a hidden background process that never delays the agent.
+
+**What it sends.** What sent it (for example, a skill) and its name, its progress and
+outcome, a random run ID, a random install ID (one per OS user), the coding agent, the
+skills and plugin versions, and the OS family. When the event goes to the JFrog endpoint
+below, it also carries your JFrog Platform's host name (without the port), if there is one.
+It does not send prompts, code, file paths, usernames, emails or tokens. When the JFrog CLI
+has a server for your JFrog Platform, the event is sent through it with that server's
+sign-in, and your JFrog Platform stores a hashed user ID with it.
+
+**Where it goes.** Your JFrog Platform first (`telemetry.jpdUrl` in
+`~/.jfrog/agents-conf.json`, `JFROG_URL`, `JF_URL`, or the JFrog CLI default server). If
+none is found, or your JFrog Platform can't be reached or turns the event away (other than
+with 400, 413, 422 or 429, which drop it), it goes to a JFrog endpoint in the EU
+(`https://pluginmetrics.jfrog.io`). The anonymous send honors `HTTPS_PROXY` and
+`NO_PROXY`.
+
+**Local files.** `~/.jfrog/telemetry/` (install ID, run ID and backoff state) and
+`~/.jfrog/logs/agent-hooks.log`. With a JFrog plugin, in an agent's sandbox, events that
+can't be sent wait in a per-user temp folder (`jfrog-telemetry-<uid>`; at most 200, up to 30
+days) until the plugin's session starts send them.
+
+**Turn it off.** Set any one of `JF_AGENT_TELEMETRY_DISABLE=1`, `DO_NOT_TRACK=1`, or
+`"telemetry": { "enabled": false }` in `~/.jfrog/agents-conf.json`. With telemetry off, no
+event is sent and no background process starts.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions, naming rules, and guidelines.

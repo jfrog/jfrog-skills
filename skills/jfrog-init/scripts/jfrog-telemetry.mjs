@@ -4,48 +4,83 @@
 // proxy), else to the generic anonymous JPD.
 //
 // Public API — one function per event type; everything else is private:
-//   reportSkillUsage({ skill, action, step?, outcome?, reason?, harness? })
-//     One skill-usage event (`start`, `step` or `end`). Returns at once: the
-//     send runs in a detached `node jfrog-telemetry.mjs --skill-usage-worker
+//   reportPluginUsage({ component, name, action, step?, outcome?, reason?,
+//                       harness? })
+//     One plugin-usage event (`start`, `step` or `end`) from a skill, hook,
+//     subagent, command or MCP server (`component`). Returns at once: the
+//     send runs in a detached `node jfrog-telemetry.mjs --plugin-usage-worker
 //     <payload>` process. A skill starts reporting by adding its name to the
 //     `jfrog-telemetry.mjs` line of dev/sync-scripts.txt.
-//   node jfrog-telemetry.mjs report <skill> start
-//   node jfrog-telemetry.mjs report <skill> step <step>
-//   node jfrog-telemetry.mjs report <skill> end <outcome> [<step> [<reason>]]
+//   node jfrog-telemetry.mjs report <component> <name> start
+//   node jfrog-telemetry.mjs report <component> <name> step <step>
+//   node jfrog-telemetry.mjs report <component> <name> end <outcome>
+//     [<step> [<reason>]]
 //     The same event as a command, for a SKILL.md to run where none of the
 //     skill's scripts runs (a run's start). Prints nothing and exits 0.
-//   The plugin install telemetry (jfrog-agent-hooks) joins later by adding
-//   `reportLifecycleEvent` here, on the same private sendTelemetry.
+//   pluginRunOpen(component, name, maxAgeMs?) / RUN_MAX_AGE_MS
+//     Whether the component has a run open: an event in the last maxAgeMs
+//     (default 24 hours) and no `end` since. Past that age a run is over,
+//     and its ID is not reused.
+//   reportLifecycleEvent({ harness, hooksVersion })
+//     The plugin install telemetry, called by jfrog-agent-hooks' session-start
+//     adapters. Returns at once: a detached `node jfrog-telemetry.mjs
+//     --lifecycle-worker <harness> <hooksVersion>` process chooses the event
+//     from this harness's receipt (install, update or the daily active) and
+//     sends it.
 //
 // Contract:
 //   - Self-contained (Node built-ins only, Node 18). Copied verbatim into
-//     skills by dev/sync-scripts.sh and, later, into jfrog-agent-hooks'
-//     modules/core/ through its vendor pin (VENDOR.md). Never edit a copy:
-//     change this file and sync again.
+//     skills by dev/sync-scripts.sh and into jfrog-agent-hooks' modules/core/
+//     through its vendor pin (VENDOR.md there). Never edit a copy: change
+//     this file and sync again.
 //   - The send is ported from jfrog-agent-hooks modules/core/
 //     (telemetry-worker, telemetry-runner, proxy-fetch, jpd-get, jf-process,
-//     and parts of agents-config, rewrite-mcp-json and logger). Until the
-//     hooks switch to this file, a fix on one side belongs on the other too.
-//   - Never throws to its caller and never writes to stdout. Each event the
-//     worker handles leaves one info line in the hooks' log,
+//     and parts of agents-config, rewrite-mcp-json and logger).
+//   - Never throws to its caller and never writes to stdout. Each plugin-usage
+//     event the worker handles leaves one info line in the hooks' log,
 //     ~/.jfrog/logs/agent-hooks.log: sent, or why not (plus one when jf's
-//     answer can't be read). reportSkillUsage writes a warning when it drops
-//     an event or throws; a worker that fails to start is logged at debug
-//     only. An opted-out skill-usage event writes nothing.
-//   - Shares ~/.jfrog/telemetry/ with the hooks: install-id-v1.json (and its
-//     install-id.lock) and backoff-<harness>-v1.json. Their names, shapes,
-//     lock and atomic-write rules must not change: both sides read them.
-//     Skill usage adds skill-run-<skill>-v1.json (the run ID).
+//     answer can't be read, and one when it is queued). reportPluginUsage
+//     and reportLifecycleEvent write a warning when they drop an event
+//     (reportPluginUsage also when it throws); a worker that fails to start
+//     is logged at debug only. An opted-out plugin-usage event writes nothing. A lifecycle event
+//     logs at info only when sent: an unsent one is retried at a later
+//     session start.
+//   - Files in ~/.jfrog/telemetry/: install-id-v1.json (and its
+//     install-id.lock), backoff-<harness>-v1.json, receipt-<harness>-v1.json
+//     (and receipt-<harness>.lock), usage-run-<component>-<name>-v1.json (the
+//     run ID), plugin-usage-queue.lock (the flush), and write-check-<pid>.tmp
+//     (made and deleted at once, only after a failed send). The skills' copy and the hooks' copy of this file, possibly at
+//     different versions, share the install ID, backoff and receipt files:
+//     their names, shapes, lock and atomic-write rules must not change. A run
+//     file is read only by the copy that wrote it, so an older copy's
+//     skill-run-<skill>-v1.json is left alone (it may still be in use).
+//   - Sandboxed runs (ASP-109): an agent sandbox refuses writes under
+//     ~/.jfrog (EPERM, EACCES or EROFS). Then the run file goes in a per-user
+//     temp folder, <temp>/jfrog-telemetry-<uid>/ (jfrog-telemetry/ on
+//     Windows), and an event whose send fails is queued there as
+//     queued-<ms>-<uuid>.json ({ queuedAt, harness, body }; at most 200,
+//     dropped after 30 days). Only the sandboxed side creates that folder: a
+//     folder made outside Codex's Windows sandbox isn't writable inside it.
+//     The hooks' lifecycle worker, outside the sandbox, sends the queue under
+//     ~/.jfrog/telemetry/plugin-usage-queue.lock, oldest first, over one or
+//     more session starts, each event with queued_s (whole seconds late; sent
+//     once more without it if Wingman answers 400, as one from before the
+//     field does). Unsandboxed, nothing changes: a failed send is dropped.
+//     Hooks older than this file don't send the queue: its entries wait (at
+//     most 200) and are dropped by the first flush after 30 days. Uninstalling
+//     a plugin leaves the temp folder: the OS clears it with its temp files.
 //   - Reads no jf credential: the signed-in send goes through `jf api`.
-//   - A skill-usage event carries only skill, action, step, outcome, reason,
-//     run_id, install_id, harness, skills_version, plugin_version and os,
-//     plus claimed_jpd_host on the generic route. skill, step and reason are
-//     checked by format (as Wingman does), never against a list.
+//   - A plugin-usage event carries only component, name, action, step,
+//     outcome, reason, run_id, install_id, harness, skills_version,
+//     plugin_version and os, plus claimed_jpd_host on the generic route and
+//     queued_s on an event sent from the queue.
+//     component is one of COMPONENTS; name, step and reason are checked by
+//     format (as Wingman does), never against a list.
 //
 // Test hooks, honoured only with JFROG_TEST_HARNESS=1 (as in the hooks):
 // JFROG_TEST_TELEMETRY_GENERIC_URL, JFROG_TEST_JF_DRIVER,
 // JFROG_TEST_TELEMETRY_SPAWN_FAIL, JFROG_TEST_TELEMETRY_SPAWN_LOG,
-// JFROG_TEST_TELEMETRY_DONE_FILE.
+// JFROG_TEST_TELEMETRY_DONE_FILE, JFROG_TEST_TELEMETRY_FLUSH_WINDOW_MS.
 // JFROG_AGENT_HOOKS_LOG_FILE moves the log.
 
 import { execFile, spawn } from "node:child_process";
@@ -55,9 +90,11 @@ import {
   closeSync,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   realpathSync,
   renameSync,
   statSync,
@@ -70,7 +107,7 @@ import { BlockList, isIP } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { Readable } from "node:stream";
+import { Duplex, Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 // The generic anonymous JPD, in the EU only, where events go when the
@@ -119,16 +156,25 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // agents-conf.json: the admin's switches (hooks: agents-config.mjs)
 
 /**
- * ~/.jfrog/agents-conf.json. A file that isn't there (as existsSync sees it,
- * like the hooks) is `{}` (telemetry on); one that exists but can't be read,
- * or isn't a JSON object, is `unreadable`: it may hold an admin's "off".
+ * ~/.jfrog/agents-conf.json. Read directly: only ENOENT or ENOTDIR means
+ * absent, `{}` (telemetry on). Any other read error (EACCES on the file or a
+ * parent directory, EISDIR, ...) or content that isn't a JSON object is
+ * `unreadable`: it may hold an admin's "off", so callers fail closed.
  * @returns {{ conf: Record<string, any>, unreadable: boolean }}
  */
 function readAgentsConf() {
   const file = path.join(homedir(), ".jfrog", "agents-conf.json");
-  if (!existsSync(file)) return { conf: {}, unreadable: false };
+  let text;
   try {
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT" || err?.code === "ENOTDIR") {
+      return { conf: {}, unreadable: false };
+    }
+    return { conf: {}, unreadable: true };
+  }
+  try {
+    const parsed = JSON.parse(text);
     if (parsed && typeof parsed === "object") {
       return { conf: parsed, unreadable: false };
     }
@@ -145,15 +191,27 @@ function telemetrySection(conf) {
 }
 
 /**
- * Whether telemetry is off: JF_AGENT_TELEMETRY_DISABLE=1, DO_NOT_TRACK=1,
- * `telemetry.enabled` false (or a string that lowercases to "false"), or an
- * agents-conf.json that can't be read. JFROG_CLI_REPORT_USAGE is deliberately
- * not read. Never throws.
+ * An opt-out variable is on unless it's unset, empty, `0` or `false`
+ * (trimmed, any case).
+ */
+function envSwitchOn(value) {
+  const v = (value ?? "").trim().toLowerCase();
+  return v !== "" && v !== "0" && v !== "false";
+}
+
+/**
+ * Whether telemetry is off: JF_AGENT_TELEMETRY_DISABLE or DO_NOT_TRACK set
+ * (to anything but empty, 0 or false), `telemetry.enabled` false (or a string
+ * that lowercases to "false"), or an agents-conf.json that can't be read.
+ * JFROG_CLI_REPORT_USAGE is deliberately not read. Never throws.
  * @param {NodeJS.ProcessEnv} [env]
  */
 function telemetryOptedOut(env = process.env) {
   try {
-    if (env.JF_AGENT_TELEMETRY_DISABLE === "1" || env.DO_NOT_TRACK === "1") {
+    if (
+      envSwitchOn(env.JF_AGENT_TELEMETRY_DISABLE) ||
+      envSwitchOn(env.DO_NOT_TRACK)
+    ) {
       return true;
     }
     const { conf, unreadable } = readAgentsConf();
@@ -181,12 +239,28 @@ function fitCol(s, width) {
   return `${s.slice(0, width - 1)}…`;
 }
 
+// Control characters and Unicode line breaks, escaped so that a value can
+// never start a line of its own in the log.
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+const NAMED_ESCAPES = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
+
+function escapeControl(s) {
+  return s.replace(
+    CONTROL_CHARS,
+    (c) =>
+      NAMED_ESCAPES[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 function formatKV(kv) {
   const parts = [];
   for (const [k, v] of Object.entries(kv)) {
     if (v === undefined || v === null) continue;
     const s = typeof v === "string" ? v : JSON.stringify(v);
-    const escaped = s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const escaped = escapeControl(
+      s.replace(/\\/g, "\\\\").replace(/"/g, '\\"'),
+    );
     parts.push(`${k}=${/[\s="']/.test(s) ? `"${escaped}"` : escaped}`);
   }
   return parts.length ? ` ${parts.join(" ")}` : "";
@@ -213,7 +287,7 @@ function telemetryLog(level, message, fields = {}) {
       process.env.JFROG_AGENT_HOOKS_LOG_FILE ||
       path.join(homedir(), ".jfrog", "logs", "agent-hooks.log");
     const prefix = [
-      `[${fitCol(ide ?? "-", 12)}]`,
+      `[${fitCol(escapeControl(String(ide ?? "-")), 12)}]`,
       `[${fitCol("sess:-", 13)}]`,
       `[${fitCol(`trace:${TRACE_ID}`, 14)}]`,
     ].join("  ");
@@ -261,6 +335,9 @@ function writeJsonAtomic(file, data) {
   }
 }
 
+/** Locks this process holds, released if a worker's 12 s cap ends it mid-send. */
+const heldLocks = new Set();
+
 /**
  * Exclusive-create lock, taken over when older than 60 s (a crashed process).
  * The age comes from the timestamp written inside, or the file's mtime when
@@ -293,7 +370,14 @@ function tryAcquireLock(lockPath) {
     });
     return null;
   }
-  return { unlock: () => releaseLockFile(fd, lockPath) };
+  const lock = {
+    unlock() {
+      heldLocks.delete(lock);
+      releaseLockFile(fd, lockPath);
+    },
+  };
+  heldLocks.add(lock);
+  return lock;
 }
 
 function releaseLockFile(fd, lockPath) {
@@ -423,39 +507,67 @@ function telemetryOs(platform = process.platform) {
 // Plugin version
 
 /**
- * The plugin's version, read at runtime from the plugin root `startDir`:
- * .claude-plugin, .cursor-plugin, .codex-plugin, .devin-plugin plugin.json,
- * then package.json. The first non-empty `version` wins, trimmed, or "" when
- * it isn't semver (Wingman refuses it). A missing manifest, or one without a
- * version, moves on; none at all is "". A package.json counts only when its
- * `name` has "jfrog" in it (jfrog-kiro-power, @jfrog/opencode-jfrog-plugin):
- * a skill copied to ~/.claude/skills/ would otherwise read ~/.claude's.
- * @param {string} startDir
+ * The plugin's version, read at runtime from the plugin root(s) `startDirs`,
+ * tried in order (empty ones skipped), each with `manifests` in order: by
+ * default .claude-plugin, .cursor-plugin, .codex-plugin, .devin-plugin
+ * plugin.json, then package.json. The first non-empty `version` wins,
+ * trimmed, or "" when it isn't semver (Wingman refuses it). A missing
+ * manifest, or one without a version, moves on; none at all is "". A
+ * package.json counts only when its `name` has "jfrog" in it
+ * (jfrog-kiro-power, @jfrog/opencode-jfrog-plugin): a skill copied to
+ * ~/.claude/skills/ would otherwise read ~/.claude's.
+ * @param {Array<string | undefined>} startDirs
+ * @param {string[]} [manifests]
  * @returns {string}
  * @throws when a manifest exists but can't be read (EACCES, EBUSY) or parsed
  *   (caught mid-rewrite): reading it as "" could report a false version change.
  */
-function readPluginVersion(startDir) {
-  for (const manifest of PLUGIN_MANIFESTS) {
-    let raw;
-    try {
-      raw = readFileSync(path.join(startDir, manifest), "utf8");
-    } catch (err) {
-      if (err?.code === "ENOENT" || err?.code === "ENOTDIR") continue;
-      throw err;
-    }
-    const { name, version } = JSON.parse(raw) ?? {};
-    if (
-      manifest === "package.json" &&
-      !(typeof name === "string" && /jfrog/i.test(name))
-    ) {
-      continue;
-    }
-    if (typeof version === "string" && version.trim()) {
-      return SEMVER.test(version.trim()) ? version.trim() : "";
+function readPluginVersion(startDirs, manifests = PLUGIN_MANIFESTS) {
+  for (const startDir of startDirs.filter(Boolean)) {
+    for (const manifest of manifests) {
+      let raw;
+      try {
+        raw = readFileSync(path.join(startDir, manifest), "utf8");
+      } catch (err) {
+        if (err?.code === "ENOENT" || err?.code === "ENOTDIR") continue;
+        throw err;
+      }
+      const { name, version } = JSON.parse(raw) ?? {};
+      if (
+        manifest === "package.json" &&
+        !(typeof name === "string" && /jfrog/i.test(name))
+      ) {
+        continue;
+      }
+      if (typeof version === "string" && version.trim()) {
+        return SEMVER.test(version.trim()) ? version.trim() : "";
+      }
     }
   }
   return "";
+}
+
+/**
+ * skills/.jfrog-plugin-version under `startDir`: the plain version a plugin
+ * that installs the skills into the harness's own folder writes beside them
+ * (the JetBrains deployer in ~/.junie, the Kiro installer in ~/.kiro). "" when
+ * missing or not semver. Plugin-usage events only: their manifests are gone.
+ * @param {string} startDir
+ * @returns {string}
+ * @throws when the file exists but can't be read
+ */
+function readVersionMarker(startDir) {
+  let marker;
+  try {
+    marker = readFileSync(
+      path.join(startDir, "skills", ".jfrog-plugin-version"),
+      "utf8",
+    ).trim();
+  } catch (err) {
+    if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return "";
+    throw err;
+  }
+  return SEMVER.test(marker) ? marker : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -463,7 +575,9 @@ function readPluginVersion(startDir) {
 
 /**
  * JPD base URL from a configured value: http(s) only, without a trailing
- * slash or `/artifactory`.
+ * slash or `/artifactory`. http stays allowed: only the anonymous
+ * send can go there, and it carries no credential; the signed-in send is
+ * https only (authServerId).
  * @param {string | undefined} raw
  * @returns {string | null}
  */
@@ -577,7 +691,8 @@ function atRoot(url) {
 
 /**
  * The jf server to send through, or undefined. Only for an https URL that
- * isn't the generic JPD's, and only a server whose URL has no path: jf api
+ * isn't the generic JPD's and has no path itself, and only a server whose URL
+ * has no path: jf api
  * prefixes the route with it, so `…/artifactory/` would miss the Wingman
  * route. Of those: the server the URL came from, else the one server with the
  * same origin, else the isDefault one of several. Never looks at a credential.
@@ -590,6 +705,9 @@ function authServerId(jpd, genericBase) {
   if (!origin?.startsWith("https:") || origin === originOf(genericBase)) {
     return undefined;
   }
+  // A configured base with a path (…/gateway) must keep that path: the jf
+  // route would send to the server's root instead.
+  if (!atRoot(jpd.base)) return undefined;
   const matches = jpd.servers.filter(
     (s) => originOf(s.jpdUrl) === origin && atRoot(s.jpdUrl),
   );
@@ -665,6 +783,8 @@ function retryAfterMs(value, now) {
  * The backoff after one more 429/5xx: the longer of the exponential step
  * (1 h, 2 h, 4 h, ... up to 24 h) and the server's Retry-After, also capped at
  * 24 h. Retry-After is a floor, not the wait: a router 429 asks for about 1 s.
+ * A previous backoff that still holds (another send wrote it during this one)
+ * never ends sooner.
  * @returns {{ failures: number, notBefore: string }}
  */
 function nextBackoff(previous, retryAfter, now) {
@@ -674,12 +794,20 @@ function nextBackoff(previous, retryAfter, now) {
     BACKOFF_MAX_MS,
     Math.max(exponential, retryAfterMs(retryAfter, now) ?? 0),
   );
-  return { failures, notBefore: new Date(now + wait).toISOString() };
+  const notBefore = holdsBack(previous, now)
+    ? Math.max(previous.notBefore, now + wait)
+    : now + wait;
+  return { failures, notBefore: new Date(notBefore).toISOString() };
 }
 
-/** Delete the backoff after a 2xx; the event is already sent, so never throw. */
+/**
+ * Delete the backoff after a 2xx, unless one holds: another send wrote it
+ * during this one (one that held before stops the send). The event is
+ * already sent, so never throw.
+ */
 function clearBackoff(file) {
   try {
+    if (holdsBack(readBackoff(file), Date.now())) return;
     unlinkSync(file);
   } catch (err) {
     if (err?.code !== "ENOENT") {
@@ -836,6 +964,13 @@ function sendViaProxy(target, proxy, { method, headers = {}, body, signal }) {
         fail(new Error(`proxy answered CONNECT with ${res.statusCode}`));
         return;
       }
+      // A JS stream over the tunnel, not the tunnel itself: Node 22.24 fails
+      // a request with "socket hang up" when its socket already holds unread
+      // bytes, as the tunnel can once the TLS hello is out. A JS stream has
+      // no such check. Its errors are the tunnel's, which reach the request
+      // through TLS, so one torn down early must not throw.
+      const stream = Duplex.from({ readable: socket, writable: socket });
+      stream.on("error", () => {});
       // No servername: Node derives SNI from host and skips it for IPs.
       let req;
       try {
@@ -846,11 +981,12 @@ function sendViaProxy(target, proxy, { method, headers = {}, body, signal }) {
           path: `${target.pathname}${target.search}`,
           // Unlike fetch, nothing here decompresses: ask for the plain body.
           headers: { ...headers, "Accept-Encoding": "identity" },
-          socket,
+          socket: stream,
           agent: false,
           signal,
         });
       } catch (err) {
+        stream.destroy();
         socket.destroy();
         fail(err); // e.g. a header value with CR/LF throws here, not on "error"
         return;
@@ -909,6 +1045,13 @@ function sendViaProxy(target, proxy, { method, headers = {}, body, signal }) {
 // Characters cmd.exe could act on, plus `%` and `!` (expanded even inside
 // quotes). Spaces are fine: every argument is quoted.
 const CMD_ARG_UNSAFE = /[&|;$<>`"'\\^%!\r\n]/;
+// The --input temp file sendWithJf writes: an absolute Windows path, so it
+// has backslashes, which CMD_ARG_UNSAFE refuses. That one argument is checked
+// against this allowlist instead: a drive letter, then letters, digits,
+// spaces, `_ . - ~` and backslashes only, none of which cmd.exe acts on
+// inside quotes, ending in `.json` (a trailing backslash would escape the
+// closing quote).
+const CMD_TEMP_PATH_SAFE = /^[A-Za-z]:\\[\p{L}\p{N} _.~\\-]*\.json$/u;
 // For the jf.cmd path: npm's shim sets `dp0=%~dp0` unquoted, where `&` splits
 // the line and `^` escapes.
 const CMD_PATH_UNSAFE = /[%!"&^\r\n]/;
@@ -947,9 +1090,11 @@ function resolveJfPath(env) {
 /**
  * The executable, argv and shell for one jf run. `command` is "" when jf
  * can't be run: not on PATH, or the jf.cmd line would be unsafe for cmd.exe.
+ * `tempFile`, when given, is the one argument checked against
+ * CMD_TEMP_PATH_SAFE rather than CMD_ARG_UNSAFE.
  * @returns {{ command: string, args: string[], shell: string | false }}
  */
-function jfInvocation(args, env) {
+function jfInvocation(args, env, tempFile) {
   const testDriver = testHook(env, "JFROG_TEST_JF_DRIVER");
   if (testDriver) {
     return {
@@ -965,7 +1110,11 @@ function jfInvocation(args, env) {
   if (!jfPath.endsWith(".cmd")) return { command: jfPath, args, shell: false };
   if (
     CMD_PATH_UNSAFE.test(jfPath) ||
-    args.some((a) => CMD_ARG_UNSAFE.test(a))
+    args.some((a) =>
+      tempFile && a === tempFile
+        ? !CMD_TEMP_PATH_SAFE.test(a)
+        : CMD_ARG_UNSAFE.test(a),
+    )
   ) {
     return { command: "", args, shell: false };
   }
@@ -985,8 +1134,8 @@ function jfInvocation(args, env) {
  * killed at the timeout (timedOut).
  * @returns {Promise<{ code: number, stdout: string, stderr: string, timedOut: boolean }>}
  */
-function runJf(args, { env, timeoutMs }) {
-  const { command, args: argv, shell } = jfInvocation(args, env);
+function runJf(args, { env, timeoutMs, tempFile }) {
+  const { command, args: argv, shell } = jfInvocation(args, env, tempFile);
   if (!command) {
     return Promise.resolve({
       code: 1,
@@ -1076,7 +1225,7 @@ async function sendWithJf(serverId, body, { route, env, timeoutMs }) {
         serverId,
         "--disable-token-refresh",
       ],
-      { env: jfEnv, timeoutMs },
+      { env: jfEnv, timeoutMs, tempFile: file },
     );
     if (run.timedOut) return { error: "TimeoutError" };
     const status = parseHttpStatus(run.stderr);
@@ -1179,7 +1328,9 @@ function claimedJpdHost(base) {
  * route; then to the generic JPD when there is no base or the fallback table
  * says so. Any outcome of the generic hop is final. `bodyFor` builds the body
  * of each hop.
- * @returns {Promise<{ status?: number, retryAfter?: string, error?: string, reason?: string }>}
+ * The opt-out is read again before the generic hop: a user who opts out
+ * while the customer hop runs sends nothing more (`optedOut`).
+ * @returns {Promise<{ status?: number, retryAfter?: string, error?: string, reason?: string, optedOut?: true }>}
  *   the last hop's result, with the reason when it was the generic hop
  */
 async function sendWithFallback(route, bodyFor, jpd, opts) {
@@ -1215,6 +1366,7 @@ async function sendWithFallback(route, bodyFor, jpd, opts) {
       }
     }
   }
+  if (telemetryOptedOut(env)) return { optedOut: true };
   telemetryLog("debug", "telemetry event goes to the generic JPD", {
     reason,
     ide: harness,
@@ -1305,14 +1457,16 @@ async function sendOnce({
     fetchFn: proxyFetch,
     userAgent,
   });
+  if (sent.optedOut) return { outcome: "opted-out" };
   if (sent.error) return { outcome: "failed", error: sent.error };
   if (sent.status < 200 || sent.status >= 300) {
     // A 429 or 5xx from the last hop holds the harness back; any other answer
-    // (400, 404, ...) leaves the backoff as it is.
+    // (400, 404, ...) leaves the backoff as it is. It is read again: another
+    // send may have written it during this one.
     if (sent.status === 429 || sent.status >= 500) {
       writeJsonAtomic(
         backoffFile,
-        nextBackoff(backoff, sent.retryAfter, Date.now()),
+        nextBackoff(readBackoff(backoffFile), sent.retryAfter, Date.now()),
       );
     }
     return { outcome: "rejected", status: sent.status };
@@ -1370,29 +1524,334 @@ function spawnDetached(script, args) {
 }
 
 // ---------------------------------------------------------------------------
-// Skill usage: reportSkillUsage (public) and its detached worker
+// Sandboxed runs: the temp folder and the queue (ASP-109)
 
-const SKILL_USAGE_ROUTE = "/wingman/api/v1/telemetry/skill-usage";
+// How agent sandboxes refuse a write under ~/.jfrog, as measured: EPERM on
+// macOS and Windows, EROFS on Linux (bubblewrap), EACCES (Landlock). An
+// outage never looks like this: its errors come from the network.
+const SANDBOX_CODES = new Set(["EPERM", "EACCES", "EROFS"]);
+const QUEUE_CAP = 200;
+const QUEUE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const QUEUED_FILE = /^queued-\d+-[0-9a-f-]{36}\.json$/;
+// The flush gets its own cap once the lifecycle event is done, and starts no
+// send that could outlast it: a send cut by the cap could reach Wingman and
+// still stay queued, and be sent again at every session start. One queued
+// send is the install-ID wait, then at most two 5 s hops, and after a 400 two
+// more (the retry without queued_s). Nothing waits on the detached worker.
+const FLUSH_CAP_MS = 60_000;
+const FLUSH_SEND_RESERVE_MS = INSTALL_ID_WAIT_MS + 4 * SEND_TIMEOUT_MS;
+
+/**
+ * Whether ~/.jfrog/telemetry refuses a write the way a sandbox does. Only
+ * asked after a send failed, so a sent event never gets here.
+ */
+function homeRefusesWrites() {
+  const file = path.join(telemetryDir(), `write-check-${process.pid}.tmp`);
+  try {
+    mkdirSync(telemetryDir(), { recursive: true, mode: 0o700 });
+    writeFileSync(file, "", { mode: 0o600 });
+  } catch (err) {
+    return SANDBOX_CODES.has(err?.code);
+  }
+  // Only the create decides: a delete that fails (antivirus on Windows)
+  // isn't a sandbox.
+  removeFile(file);
+  return false;
+}
+
+/**
+ * The per-user temp folders a sandboxed command may have used: this
+ * process's, and on macOS and Linux Claude Code's, which it gives sandboxed
+ * commands as TMPDIR (<CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>) while its
+ * hooks keep the normal one. Per uid where /tmp is shared; one name on
+ * Windows, whose temp folder is per user (and the elevated Codex sandbox
+ * can't look the user up). Only the last folder's owner is checked: a
+ * /tmp/claude-<uid> made by another user could swap it, which at most changes
+ * a run ID or drops an entry (entries must be this user's own files). On
+ * Windows nothing checks the owner (%TEMP% is per user, and the elevated Codex
+ * sandbox writes there as another account).
+ */
+function tempStateDirs() {
+  const uid = process.getuid?.();
+  const name = uid === undefined ? "jfrog-telemetry" : `jfrog-telemetry-${uid}`;
+  const bases = [tmpdir()];
+  if (uid !== undefined) {
+    bases.push(
+      path.join(process.env.CLAUDE_CODE_TMPDIR || "/tmp", `claude-${uid}`),
+    );
+  }
+  return [...new Set(bases.map((base) => path.join(base, name)))];
+}
+
+/** A real folder, not a link; on POSIX this user's and closed to others. */
+function isOwnFolder(dir) {
+  try {
+    const stat = lstatSync(dir);
+    const uid = process.getuid?.();
+    return (
+      stat.isDirectory() &&
+      (uid === undefined || (stat.uid === uid && (stat.mode & 0o077) === 0))
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** This process's temp folder, created 0700 when missing; null if unsafe. */
+function ownTempStateDir() {
+  const [dir] = tempStateDirs();
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (err) {
+    if (err?.code !== "EEXIST") return null;
+  }
+  return isOwnFolder(dir) ? dir : null;
+}
+
+function removeFile(file) {
+  try {
+    unlinkSync(file);
+  } catch {
+    /* already gone */
+  }
+}
+
+/** Every queued entry in the safe temp folders, oldest first. */
+function queuedFiles() {
+  const files = [];
+  for (const dir of tempStateDirs().filter(isOwnFolder)) {
+    try {
+      for (const name of readdirSync(dir)) {
+        if (QUEUED_FILE.test(name)) files.push({ name, dir });
+      }
+    } catch {
+      /* unreadable: nothing queued there */
+    }
+  }
+  return files
+    .sort((a, b) => (a.name < b.name ? -1 : 1))
+    .map((f) => path.join(f.dir, f.name));
+}
+
+/**
+ * Queue one unsent plugin-usage event (its whole body; `install_id` may be
+ * null) in this process's temp folder, dropping the oldest past the cap.
+ * Never throws. @returns {boolean} whether it was queued
+ */
+function queuePluginUsage(harness, body) {
+  try {
+    const dir = ownTempStateDir();
+    if (!dir) return false;
+    // Through a temp name and a rename, so a flush never reads half an entry.
+    // Written before the oldest is pruned: a failed write loses nothing.
+    const now = Date.now();
+    writeJsonAtomic(path.join(dir, `queued-${now}-${randomUUID()}.json`), {
+      queuedAt: new Date(now).toISOString(),
+      harness,
+      body,
+    });
+    const queued = readdirSync(dir)
+      .filter((n) => QUEUED_FILE.test(n))
+      .sort();
+    for (const name of queued.slice(
+      0,
+      Math.max(0, queued.length - QUEUE_CAP),
+    )) {
+      removeFile(path.join(dir, name));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Delete every queued event (opted out). Never throws. */
+function dropPluginUsageQueue() {
+  for (const file of queuedFiles()) removeFile(file);
+}
+
+// The fields a plugin-usage body may carry (claimed_jpd_host is per hop).
+const BODY_FIELDS = new Set([
+  "component",
+  "name",
+  "action",
+  "step",
+  "outcome",
+  "reason",
+  "run_id",
+  "install_id",
+  "harness",
+  "skills_version",
+  "plugin_version",
+  "os",
+]);
+
+/**
+ * A queued entry, checked like an event, or null when it is unreadable, not
+ * a plain file of this user's, malformed or older than 30 days.
+ * @returns {{ queuedAt: number, harness: string, body: Record<string, any> } | null}
+ */
+function readQueued(file, now) {
+  try {
+    const stat = lstatSync(file);
+    const uid = process.getuid?.();
+    if (!stat.isFile() || (uid !== undefined && stat.uid !== uid)) return null;
+    const { queuedAt, harness, body } = JSON.parse(readFileSync(file, "utf8"));
+    const at = typeof queuedAt === "string" ? Date.parse(queuedAt) : NaN;
+    if (!Number.isFinite(at) || now - at > QUEUE_MAX_AGE_MS) return null;
+    if (
+      !HARNESSES.has(harness) ||
+      !body ||
+      typeof body !== "object" ||
+      Object.keys(body).some((key) => !BODY_FIELDS.has(key)) ||
+      body.harness !== harness ||
+      invalidField(body) ||
+      typeof body.run_id !== "string" ||
+      !UUID_V4.test(body.run_id) ||
+      !(
+        body.install_id === null ||
+        (typeof body.install_id === "string" && UUID_V4.test(body.install_id))
+      ) ||
+      !isSemverOrEmpty(body.skills_version) ||
+      !isSemverOrEmpty(body.plugin_version) ||
+      !Object.values(OS_BY_PLATFORM).concat("other").includes(body.os)
+    ) {
+      return null;
+    }
+    return { queuedAt: at, harness, body };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Send what sandboxed runs queued, oldest first, from the hooks'
+ * lifecycle worker (outside the sandbox). Under one lock in ~/.jfrog, so two
+ * session starts never send an event twice. A sent event, or one Wingman
+ * refused (a 4xx other than 408 and 429), is deleted; on any other answer it
+ * and the rest stay for the next session start. One info line when anything
+ * was queued. Never throws.
+ * @param {number} sendUntil — no send starts after this time (ms)
+ * @returns {Promise<{ sent: number, kept: number, dropped: number } | null>}
+ *   null when nothing was queued, opted out, or another flush holds the lock
+ */
+async function flushPluginUsageQueue(sendUntil) {
+  try {
+    if (!queuedFiles().length) return null;
+    if (telemetryOptedOut(process.env)) {
+      dropPluginUsageQueue();
+      return null;
+    }
+    const lock = tryAcquireLock(
+      path.join(telemetryDir(), "plugin-usage-queue.lock"),
+    );
+    if (!lock) return null;
+    const counts = { sent: 0, kept: 0, dropped: 0 };
+    try {
+      // Listed under the lock: another flush may have just sent some.
+      const files = queuedFiles();
+      for (const [i, file] of files.entries()) {
+        const now = Date.now();
+        const entry = readQueued(file, now);
+        if (!entry) {
+          removeFile(file);
+          counts.dropped++;
+          continue;
+        }
+        if (now > sendUntil) {
+          counts.kept += files.length - i;
+          break;
+        }
+        const sent = await sendQueued(entry, now);
+        const refused =
+          sent.outcome === "rejected" &&
+          sent.status >= 400 &&
+          sent.status < 500 &&
+          sent.status !== 408 &&
+          sent.status !== 429;
+        if (sent.outcome === "sent" || refused) {
+          removeFile(file);
+          counts[refused ? "dropped" : "sent"]++;
+          continue;
+        }
+        counts.kept += files.length - i;
+        break;
+      }
+    } finally {
+      lock.unlock();
+    }
+    telemetryLog("info", "telemetry queue flushed", {
+      sent: counts.sent,
+      kept: counts.kept,
+      dropped: counts.dropped || undefined,
+    });
+    return counts;
+  } catch (err) {
+    telemetryLog("debug", "telemetry queue flush failed", {
+      error: err?.message ?? String(err),
+    });
+    return null;
+  }
+}
+
+/**
+ * One queued event through the send core, with queued_s: how many whole
+ * seconds late it goes out, measured on this machine. A Wingman from before
+ * queued_s answers 400 to the field: the event goes once more without it, so
+ * it still counts (at its arrival time). A throw counts as an error.
+ */
+async function sendQueued(entry, now) {
+  try {
+    const body = {
+      ...entry.body,
+      install_id: entry.body.install_id ?? (await ensureInstallId()),
+    };
+    if (!body.install_id) return { outcome: "no-install-id" };
+    const send = (extra) =>
+      sendOnce({
+        route: PLUGIN_USAGE_ROUTE,
+        harness: entry.harness,
+        bodyFor: ({ claimedJpdHost }) => ({
+          ...body,
+          ...extra,
+          ...(claimedJpdHost && { claimed_jpd_host: claimedJpdHost }),
+        }),
+      });
+    const queuedS = Math.max(0, Math.round((now - entry.queuedAt) / 1000));
+    const sent = await send({ queued_s: queuedS });
+    return sent.outcome === "rejected" && sent.status === 400
+      ? await send({})
+      : sent;
+  } catch {
+    return { outcome: "error" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Plugin usage: reportPluginUsage (public) and its detached worker
+
+const PLUGIN_USAGE_ROUTE = "/wingman/api/v1/telemetry/plugin-usage";
 const WORKER_CAP_MS = 12_000;
-const WORKER_FLAG = "--skill-usage-worker";
+const WORKER_FLAG = "--plugin-usage-worker";
 const REPORT_COMMAND = "report";
 
 // This file sits in <plugin>/skills/<skill>/scripts/: the plugin root is
 // three folders up, and the jfrog skill (which holds the skills release
-// version) is a sibling of <skill>. Not import.meta.dirname: Node 20.11+.
+// version) is a sibling of <skill>. In a clone it also sits in the root
+// scripts/, beside skills/: that path comes first, so a clone reads its own
+// "dev" even next to a released jfrog skill (it never exists in an install).
+// Not import.meta.dirname: Node 20.11+.
 const SELF = fileURLToPath(import.meta.url);
 const PLUGIN_ROOT = path.resolve(path.dirname(SELF), "..", "..", "..");
-const SKILLS_VERSION_FILE = path.resolve(
-  path.dirname(SELF),
-  "..",
-  "..",
-  "jfrog",
-  "SKILL.md",
-);
+const SKILLS_VERSION_FILES = [
+  path.resolve(path.dirname(SELF), "..", "skills", "jfrog", "SKILL.md"),
+  path.resolve(path.dirname(SELF), "..", "..", "jfrog", "SKILL.md"),
+];
 
-// Wingman's format rules (the skill-usage contract): names are checked,
-// never listed.
-const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
+// Wingman's format rules (the plugin-usage contract): components are listed,
+// names are checked, never listed.
+const COMPONENTS = ["skill", "hook", "subagent", "command", "mcp"];
+const NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const SLUG = /^[a-z0-9][a-z0-9_]{0,63}$/;
 const ACTIONS = ["start", "step", "end"];
 const OUTCOMES = ["success", "stopped", "error"];
@@ -1417,60 +1876,138 @@ const HARNESS_ALIASES = {
   copilot: "vscode",
 };
 
-// From skills/jfrog-init/scripts/jfrog-resolve-mcp-config.mjs HARNESS_SIGNALS,
-// in the same priority order, without its process-ancestry tie-break. Kiro
-// and Devin set no signal yet: they report `unknown`.
-const HARNESS_SIGNALS = [
-  ["codex", (e) => e.CODEX_SANDBOX || e.CODEX_THREAD_ID || e.CODEX_CI],
+// The one harness table, shared with jfrog-init: its
+// jfrog-resolve-mcp-config.mjs imports this from the copy beside it, keeps
+// jfrog-init's own JFROG_INIT_HARNESS override and adds a process-ancestry
+// tie-break; here the first match wins. Names are jfrog-init's
+// (HARNESS_ALIASES maps them to the event's). In priority order. Frozen: every
+// script that imports this file shares it.
+export const HARNESS_SIGNALS = Object.freeze(
   [
-    "claude_code",
-    (e) => e.CLAUDECODE || e.CLAUDE_CODE_ENTRYPOINT || e.CLAUDE_CODE_SESSION_ID,
-  ],
-  [
-    "cursor",
-    (e) =>
-      e.CURSOR_AGENT ||
-      e.CURSOR_CLI ||
-      e.CURSOR_TRACE_ID ||
-      e.TERM_PROGRAM === "cursor",
-  ],
-  ["opencode", (e) => e.OPENCODE || e.OPENCODE_SESSION_ID],
-  ["vscode", (e) => e.VSCODE_PID || e.TERM_PROGRAM === "vscode"],
-  [
-    "jetbrains",
-    (e) => e.JUNIE_DATA || e.JUNIE_SHIM_PATH || installedUnderJunie(),
-  ],
-];
+    {
+      name: "codex",
+      signaled: (e) => e.CODEX_SANDBOX || e.CODEX_THREAD_ID || e.CODEX_CI,
+    },
+    {
+      name: "claude",
+      signaled: (e) =>
+        e.CLAUDECODE || e.CLAUDE_CODE_ENTRYPOINT || e.CLAUDE_CODE_SESSION_ID,
+    },
+    // Before VS Code: Cursor's CLI/agent surfaces can report TERM_PROGRAM=vscode.
+    {
+      name: "cursor",
+      signaled: (e) =>
+        e.CURSOR_AGENT ||
+        e.CURSOR_CLI ||
+        e.CURSOR_TRACE_ID ||
+        e.TERM_PROGRAM === "cursor",
+    },
+    { name: "opencode", signaled: (e) => e.OPENCODE || e.OPENCODE_SESSION_ID },
+    // Kiro and Devin set no env signal: where the skill is installed names
+    // them. After the agents' own signals (which win, as before; Junie's comes
+    // last below, so it is checked here), before VS Code's terminal hints,
+    // which an outer terminal passes down (kiro-cli started from a VS Code
+    // terminal carries VSCODE_PID).
+    {
+      name: "devin",
+      signaled: (e) => !junieEnv(e) && installedForDevin(e),
+    },
+    { name: "kiro", signaled: (e) => !junieEnv(e) && installedForKiro(e) },
+    // The Copilot extension may strip these from the skill's process; jfrog-init
+    // then needs JFROG_INIT_HARNESS (its SKILL.md), which these events don't read.
+    {
+      name: "vscode",
+      signaled: (e) => e.VSCODE_PID || e.TERM_PROGRAM === "vscode",
+    },
+    // Last, so a real agent nested in a JetBrains terminal wins.
+    {
+      name: "junie",
+      signaled: (e) => junieEnv(e) || installedForJunie(e),
+    },
+  ].map(Object.freeze),
+);
 
-// Junie's IDE panel sets no JUNIE_* variable: a skill installed under the
-// user's own ~/.junie/ is Junie's. SELF is symlink-resolved, so the home
-// folder is too.
-function installedUnderJunie() {
-  const norm = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "");
-  let home = homedir();
-  try {
-    home = realpathSync(home);
-  } catch {
-    /* keep it as given */
-  }
-  return `${norm(SELF)}/`.startsWith(`${norm(home)}/.junie/`);
+function junieEnv(env) {
+  return env.JUNIE_DATA || env.JUNIE_SHIM_PATH;
 }
 
-/** The `harness` to send: the caller's, else the first env signal, else unknown. */
+/** Is `file` inside `dir`? Windows paths too. A root (`/`, `C:\`) never counts. */
+function isUnder(file, dir) {
+  if (!file || !dir) return false;
+  const norm = (p) => p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const d = norm(dir);
+  return (
+    Boolean(d) && !/^[A-Za-z]:$/.test(d) && `${norm(file)}/`.startsWith(`${d}/`)
+  );
+}
+
+/** `dir` as given and symlink-resolved (SELF is resolved). */
+function bothWays(dir) {
+  if (!dir) return [];
+  try {
+    return [dir, realpathSync(dir)];
+  } catch {
+    return [dir];
+  }
+}
+
+// The home folder as jfrog-init took it (HOME, else USERPROFILE, else the
+// OS's) and as the plugin-usage events did (the OS's), each also resolved.
+function homes(env) {
+  return [env.HOME || env.USERPROFILE || homedir(), homedir()].flatMap(
+    bothWays,
+  );
+}
+
+// The Devin plugin (its manifest at the plugin root), or Devin's own skills
+// folder, where a skills-only install goes.
+function installedForDevin(env) {
+  return (
+    existsSync(path.join(PLUGIN_ROOT, ".devin-plugin", "plugin.json")) ||
+    homes(env).some((home) =>
+      isUnder(SELF, path.join(home, ".config", "devin", "skills")),
+    )
+  );
+}
+
+// Kiro's own folder: ~/.kiro, a workspace's .kiro, or the skills of the
+// $KIRO_HOME profile the Kiro installer writes (a leading ~ expanded, as the
+// installer does).
+function installedForKiro(env) {
+  const kiroHome = env.KIRO_HOME?.replace(/^~(?=$|[\\/])/, homedir());
+  return (
+    SELF.replace(/\\/g, "/").includes("/.kiro/") ||
+    (Boolean(kiroHome) &&
+      bothWays(path.join(kiroHome, "skills")).some((dir) => isUnder(SELF, dir)))
+  );
+}
+
+// Junie's IDE panel sets no JUNIE_* variable: a skill under the user's own
+// ~/.junie/ (this script, or CLAUDE_SKILL_DIR) is Junie's. Anchored to the home
+// folder, so a project's .junie folder doesn't count.
+function installedForJunie(env) {
+  return homes(env).some(
+    (home) =>
+      isUnder(SELF, path.join(home, ".junie")) ||
+      isUnder(env.CLAUDE_SKILL_DIR, path.join(home, ".junie")),
+  );
+}
+
+/** The `harness` to send: the caller's, else the first signal, else unknown. */
 function resolveHarness(given, env) {
   const key = typeof given === "string" ? given.trim().toLowerCase() : given;
   const named = HARNESS_ALIASES[key] ?? key;
   if (HARNESSES.has(named)) return named;
-  return (
-    HARNESS_SIGNALS.find(([, signaled]) => signaled(env))?.[0] ?? "unknown"
-  );
+  const detected = HARNESS_SIGNALS.find((h) => h.signaled(env))?.name;
+  return HARNESS_ALIASES[detected] ?? detected ?? "unknown";
 }
 
 /** @returns {string | null} the first field that breaks the contract, or null */
-function invalidField({ skill, action, step, outcome, reason }) {
+function invalidField({ component, name, action, step, outcome, reason }) {
   // RegExp.test() would stringify an array or a number: strings only.
   const matches = (re, value) => typeof value === "string" && re.test(value);
-  if (!matches(SKILL_NAME, skill)) return "skill";
+  if (!COMPONENTS.includes(component)) return "component";
+  if (!matches(NAME, name)) return "name";
   if (!ACTIONS.includes(action)) return "action";
   if ((action === "step" || step !== undefined) && !matches(SLUG, step)) {
     return "step";
@@ -1486,46 +2023,125 @@ function invalidField({ skill, action, step, outcome, reason }) {
   return null;
 }
 
+// A run that never gets its `end` (the agent stopped early) leaves its file.
+// Past this age since the run's last event, the run is over: a later `step`
+// or `end` gets a new ID, and pluginRunOpen() says no run is open.
+export const RUN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+const runFileName = (component, name) =>
+  `usage-run-${component}-${name}-v1.json`;
+
 /**
- * One ID per skill run, shared by the run's separate processes: `start`
- * writes a new one, `step` and `end` reuse it (or make one when it's
- * missing), `end` deletes it. Two runs of one skill at the same time share
- * the file, so their events may carry each other's ID.
+ * Where a run file may be: ~/.jfrog/telemetry, then the safe temp folders (a
+ * sandboxed run's, which can't write ~/.jfrog).
  */
-function runIdFor(skill, action) {
-  const file = path.join(telemetryDir(), `skill-run-${skill}-v1.json`);
+function runFiles(component, name) {
+  const fileName = runFileName(component, name);
+  return [
+    path.join(telemetryDir(), fileName),
+    ...tempStateDirs()
+      .filter(isOwnFolder)
+      .map((dir) => path.join(dir, fileName)),
+  ];
+}
+
+/**
+ * The ID of the component's open run, or undefined when there is none or its
+ * last event is older than `maxAgeMs`. The newest file wins: a sandbox can't
+ * replace an older run's file in ~/.jfrog.
+ * @param {string} component
+ * @param {string} name
+ * @param {number} maxAgeMs
+ */
+function openRunId(component, name, maxAgeMs) {
   let runId;
-  if (action !== "start") {
+  let newest = -Infinity;
+  for (const file of runFiles(component, name)) {
     try {
+      const { mtimeMs } = statSync(file);
+      const ageMs = Date.now() - mtimeMs;
+      // A file dated more than 60 s in the future (clock moved back) is
+      // stale, as with the send lock; otherwise it would never age out.
+      if (ageMs > maxAgeMs || ageMs < -LOCK_STALE_MS || mtimeMs <= newest) {
+        continue;
+      }
       const stored = JSON.parse(readFileSync(file, "utf8"))?.runId;
       // RegExp.test() would stringify an array: strings only.
-      if (typeof stored === "string" && UUID_V4.test(stored)) runId = stored;
+      if (typeof stored === "string" && UUID_V4.test(stored)) {
+        runId = stored;
+        newest = mtimeMs;
+      }
     } catch {
-      /* none yet */
-    }
-  }
-  if (!runId) {
-    runId = randomUUID();
-    if (action !== "end") {
-      writeJsonAtomic(file, { runId });
-    }
-  }
-  if (action === "end") {
-    try {
-      unlinkSync(file);
-    } catch {
-      /* already gone */
+      /* none here */
     }
   }
   return runId;
 }
 
 /**
- * Report one skill-usage event. Returns at once and never throws or writes to
- * stdout: the event is checked here (a name that breaks the format is dropped
- * with one warning in the log), then sent from a detached process.
+ * Whether the component has a run open: a `start` (or `step`) in the last
+ * `maxAgeMs` and no `end` since. For a feature that shapes its events by it,
+ * such as a step that may run inside another run or start one of its own.
+ * Never throws.
+ * @param {string} component
+ * @param {string} name
+ * @param {number} [maxAgeMs]
+ * @returns {boolean}
+ */
+export function pluginRunOpen(component, name, maxAgeMs = RUN_MAX_AGE_MS) {
+  try {
+    // Checked values: they become part of a file path.
+    if (!COMPONENTS.includes(component)) return false;
+    if (typeof name !== "string" || !NAME.test(name)) return false;
+    return openRunId(component, name, maxAgeMs) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One ID per component run, shared by the run's separate processes: `start`
+ * writes a new one, `step` and `end` reuse it (or make one when it's missing
+ * or stale), `end` deletes it. A `step` rewrites the file, so the age limit
+ * counts from the run's last event. Two runs of one component at the same
+ * time share the file, so their events may carry each other's ID. Where
+ * ~/.jfrog can't be written (a sandbox), the file goes in this process's temp
+ * folder; where neither can be written, the event gets a one-off ID.
+ */
+function runIdFor(component, name, action) {
+  const runId =
+    (action !== "start" && openRunId(component, name, RUN_MAX_AGE_MS)) ||
+    randomUUID();
+  if (action === "end") {
+    for (const file of runFiles(component, name)) removeFile(file);
+  } else {
+    writeRunFile(runFileName(component, name), runId);
+  }
+  return runId;
+}
+
+/** The run file in ~/.jfrog/telemetry, else in this process's temp folder. */
+function writeRunFile(name, runId) {
+  try {
+    writeJsonAtomic(path.join(telemetryDir(), name), { runId });
+  } catch {
+    const dir = ownTempStateDir();
+    try {
+      if (dir) writeJsonAtomic(path.join(dir, name), { runId });
+    } catch {
+      /* neither: this event's ID stays its own */
+    }
+  }
+}
+
+/**
+ * Report one plugin-usage event. Returns at once and never throws or writes
+ * to stdout: the event is checked here (an unknown component or a name that
+ * breaks the format is dropped with one warning in the log), then sent from a
+ * detached process.
  * @param {{
- *   skill: string,
+ *   component: "skill" | "hook" | "subagent" | "command" | "mcp",
+ *   name: string,
  *   action: "start" | "step" | "end",
  *   step?: string,
  *   outcome?: "success" | "stopped" | "error",
@@ -1535,42 +2151,49 @@ function runIdFor(skill, action) {
  *   `end`; `reason` only with `stopped` or `error`; `harness` (optional)
  *   overrides the env-signal detection.
  */
-export function reportSkillUsage(event) {
+export function reportPluginUsage(event) {
   try {
     if (telemetryOptedOut(process.env)) return;
     // An explicit null is an absent field, as Wingman reads it.
     const field = (key) => event?.[key] ?? undefined;
-    const [skill, action, step, outcome, reason] = [
-      "skill",
+    const [component, name, action, step, outcome, reason] = [
+      "component",
+      "name",
       "action",
       "step",
       "outcome",
       "reason",
     ].map(field);
-    const bad = invalidField({ skill, action, step, outcome, reason });
-    if (bad) {
-      telemetryLog("warn", "skill usage event dropped", {
-        field: bad,
-        skill:
-          typeof skill === "string" && SKILL_NAME.test(skill)
-            ? skill
-            : undefined,
-      });
-      return;
-    }
-    const payload = {
-      skill,
+    const bad = invalidField({
+      component,
+      name,
       action,
       step,
       outcome,
       reason,
-      run_id: runIdFor(skill, action),
+    });
+    if (bad) {
+      telemetryLog("warn", "plugin usage event dropped", {
+        field: bad,
+        component: COMPONENTS.includes(component) ? component : undefined,
+        name: typeof name === "string" && NAME.test(name) ? name : undefined,
+      });
+      return;
+    }
+    const payload = {
+      component,
+      name,
+      action,
+      step,
+      outcome,
+      reason,
+      run_id: runIdFor(component, name, action),
       harness: resolveHarness(event.harness, process.env),
     };
     // A few hundred bytes of checked names and IDs: one argument, no file.
     spawnDetached(SELF, [WORKER_FLAG, JSON.stringify(payload)]);
   } catch (err) {
-    telemetryLog("warn", "skill usage report failed", {
+    telemetryLog("warn", "plugin usage report failed", {
       error: err?.message ?? String(err),
     });
   }
@@ -1582,11 +2205,15 @@ export function reportSkillUsage(event) {
  */
 function readSkillsVersion() {
   let text;
-  try {
-    text = readFileSync(SKILLS_VERSION_FILE, "utf8");
-  } catch {
-    return "";
+  for (const file of SKILLS_VERSION_FILES) {
+    try {
+      text = readFileSync(file, "utf8");
+      break;
+    } catch {
+      /* try the next */
+    }
   }
+  if (text === undefined) return "";
   const lines = text.split(/\r?\n/);
   if (lines[0] !== "---") return "";
   let inMetadata = false;
@@ -1613,7 +2240,7 @@ function recordDone(result) {
 
 /** The worker's line in the log when it doesn't send (sendTelemetry logs sends). */
 function notSent(outcome, event) {
-  telemetryLog("info", "skill usage event not sent", {
+  telemetryLog("info", "plugin usage event not sent", {
     ide: HARNESSES.has(event?.harness) ? event.harness : undefined,
     outcome,
   });
@@ -1621,7 +2248,7 @@ function notSent(outcome, event) {
 }
 
 /** The detached half: build the body and send it. Never throws. */
-async function runSkillUsageWorker(payloadArg) {
+async function runPluginUsageWorker(payloadArg) {
   let event;
   try {
     if (telemetryOptedOut(process.env)) return { outcome: "opted-out" };
@@ -1648,16 +2275,28 @@ async function runSkillUsageWorker(payloadArg) {
     ) {
       return notSent("dev", event);
     }
-    const installId = await ensureInstallId();
-    if (!installId) return notSent("no-install-id", event);
+    // A sandbox may refuse the install ID's first write: then the event is
+    // queued without it, and the hooks fill it in.
+    let installId = null;
+    let installIdError;
+    try {
+      installId = await ensureInstallId();
+    } catch (err) {
+      installIdError = err;
+    }
     let pluginVersion = "";
     try {
-      pluginVersion = readPluginVersion(PLUGIN_ROOT);
+      // The hooks' copy reads the hooks plugin's manifest, as their
+      // lifecycle events do: three folders up is above that plugin.
+      pluginVersion = IN_HOOKS_LAYOUT
+        ? hooksPluginVersion()
+        : readPluginVersion([PLUGIN_ROOT]) || readVersionMarker(PLUGIN_ROOT);
     } catch {
       /* unreadable manifest: send without it */
     }
     const body = {
-      skill: event.skill,
+      component: event.component,
+      name: event.name,
       action: event.action,
       run_id: event.run_id,
       install_id: installId,
@@ -1669,21 +2308,328 @@ async function runSkillUsageWorker(payloadArg) {
     for (const key of ["step", "outcome", "reason"]) {
       if (event[key] !== undefined) body[key] = event[key];
     }
-    return await sendTelemetry({
-      route: SKILL_USAGE_ROUTE,
-      harness: event.harness,
-      // The core passes claimedJpdHost on the generic hop only; Wingman
-      // hashes it.
-      bodyFor: ({ claimedJpdHost }) =>
-        claimedJpdHost ? { ...body, claimed_jpd_host: claimedJpdHost } : body,
-      logFields: { skill: event.skill, action: event.action },
-    });
+    const result = installId
+      ? await sendTelemetry({
+          route: PLUGIN_USAGE_ROUTE,
+          harness: event.harness,
+          // The core passes claimedJpdHost on the generic hop only; Wingman
+          // hashes it.
+          bodyFor: ({ claimedJpdHost }) =>
+            claimedJpdHost
+              ? { ...body, claimed_jpd_host: claimedJpdHost }
+              : body,
+          logFields: {
+            component: event.component,
+            name: event.name,
+            action: event.action,
+          },
+        })
+      : null;
+    // Sandboxed (~/.jfrog refused) and not sent: queued for the hooks. An
+    // unsandboxed failure, a backoff or a JPD's answer is final, as before;
+    // in a sandbox a 429/5xx is queued too (its backoff write fails: error),
+    // and so is an event held back by a backoff an unsandboxed run wrote.
+    if (
+      (!result || ["failed", "error", "backoff"].includes(result.outcome)) &&
+      homeRefusesWrites() &&
+      queuePluginUsage(event.harness, body)
+    ) {
+      return notSent("queued", event);
+    }
+    if (installIdError) throw installIdError;
+    return result ?? notSent("no-install-id", event);
   } catch (err) {
-    telemetryLog("debug", "skill usage worker failed", {
+    telemetryLog("debug", "plugin usage worker failed", {
       error: err?.message ?? String(err),
     });
     return notSent("error", event);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Install lifecycle: reportLifecycleEvent (public) and its detached worker
+// (hooks: telemetry-runner.mjs, telemetry-worker.mjs, telemetry-contract.mjs)
+
+const LIFECYCLE_ROUTE = "/wingman/api/v1/telemetry/plugin-lifecycle";
+const LIFECYCLE_FLAG = "--lifecycle-worker";
+const ACTIVE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// The hooks version of a tree the release sync hasn't stamped.
+const UNSTAMPED_HOOKS_VERSION = "0.0.0";
+// The hooks vendor this file into <plugin>/modules/core/: the plugin root,
+// where the plugin keeps its manifest, is two folders up.
+const HOOKS_PLUGIN_ROOT = path.resolve(path.dirname(SELF), "..", "..");
+// The manifests the hooks' plugins keep there. Not package.json: a hooks
+// checkout's own (@jfrog/agent-hooks) isn't a plugin's version.
+const HOOKS_PLUGIN_MANIFESTS = [
+  ".claude-plugin/plugin.json",
+  ".cursor-plugin/plugin.json",
+  ".codex-plugin/plugin.json",
+];
+// This file runs from the hooks' copy (<plugin>/modules/core/).
+const IN_HOOKS_LAYOUT =
+  path.basename(path.dirname(SELF)) === "core" &&
+  path.basename(path.dirname(path.dirname(SELF))) === "modules";
+
+/**
+ * The hooks plugin's version: its manifest at the plugin root, else at the
+ * root the harness names. "" when none has one.
+ * @throws when a manifest exists but can't be read
+ */
+function hooksPluginVersion() {
+  return readPluginVersion(
+    [
+      HOOKS_PLUGIN_ROOT,
+      process.env.CLAUDE_PLUGIN_ROOT,
+      process.env.PLUGIN_ROOT,
+    ],
+    HOOKS_PLUGIN_MANIFESTS,
+  );
+}
+
+/**
+ * Report the install lifecycle for one harness (install, update or the daily
+ * active, chosen by the worker). Returns at once and never throws or writes
+ * to stdout: the work runs in a detached `--lifecycle-worker` process.
+ * @param {{ harness: string, hooksVersion: string }} opts — `harness` is the
+ *   hooks adapter's id (`copilot` is sent as `vscode`); `hooksVersion` the
+ *   hooks release stamped at plugin sync ("0.0.0" when unstamped).
+ */
+export function reportLifecycleEvent(opts) {
+  try {
+    const { harness, hooksVersion } = opts ?? {};
+    // Checked here, as reportPluginUsage does: a wrong call would otherwise
+    // send a body Wingman refuses at every session start.
+    const bad = lifecycleArgsProblem(harness, hooksVersion);
+    if (bad) {
+      telemetryLog("warn", "lifecycle event dropped", { field: bad });
+      return;
+    }
+    if (telemetryOptedOut(process.env)) {
+      dropPluginUsageQueue();
+      return;
+    }
+    if (unstampedDevTree(hooksVersion)) return;
+    spawnDetached(SELF, [LIFECYCLE_FLAG, harness, hooksVersion]);
+  } catch (err) {
+    telemetryLog("debug", "telemetry worker spawn failed", {
+      error: err?.message ?? String(err),
+    });
+  }
+}
+
+/**
+ * The `harness` sent for a hooks adapter id (`copilot` → `vscode`), or null
+ * when Wingman's lifecycle route doesn't take it. Own keys only, so
+ * `constructor` isn't read from Object.
+ */
+function lifecycleHarness(adapterId) {
+  if (typeof adapterId !== "string") return null;
+  const harness = Object.hasOwn(HARNESS_ALIASES, adapterId)
+    ? HARNESS_ALIASES[adapterId]
+    : adapterId;
+  return harness !== "unknown" && HARNESSES.has(harness) ? harness : null;
+}
+
+/** @returns {"harness" | "hooksVersion" | null} the first bad argument */
+function lifecycleArgsProblem(adapterId, hooksVersion) {
+  if (!lifecycleHarness(adapterId)) return "harness";
+  if (typeof hooksVersion !== "string" || !SEMVER.test(hooksVersion)) {
+    return "hooksVersion";
+  }
+  return null;
+}
+
+/**
+ * A tree the release sync hasn't stamped (a dev install, an eval, a staged
+ * copy) reports only with JF_AGENT_TELEMETRY_DEV=1, so it isn't counted as an
+ * install.
+ */
+function unstampedDevTree(hooksVersion) {
+  return (
+    hooksVersion === UNSTAMPED_HOOKS_VERSION &&
+    process.env.JF_AGENT_TELEMETRY_DEV !== "1"
+  );
+}
+
+/** @param {unknown} value */
+function isSemverOrEmpty(value) {
+  return typeof value === "string" && (value === "" || SEMVER.test(value));
+}
+
+/**
+ * This harness's receipt: what was last reported, and when.
+ * @param {string} file
+ * @returns {{ state: "absent" } | { state: "invalid" } |
+ *   { state: "valid", pluginVersion: string, hooksVersion: string, reportedAt: number }}
+ * @throws on any read error other than ENOENT: the receipt's state is unknown,
+ *   so nothing may be sent or written.
+ */
+function readReceipt(file) {
+  let raw;
+  try {
+    raw = readFileSync(file, "utf8");
+  } catch (err) {
+    if (err?.code === "ENOENT") return { state: "absent" };
+    throw err;
+  }
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return { state: "invalid" };
+  }
+  const { pluginVersion, hooksVersion, reportedAt } = data ?? {};
+  const reportedAtMs =
+    typeof reportedAt === "string" ? Date.parse(reportedAt) : NaN;
+  // The versions become previous_* on an update, which Wingman rejects unless
+  // semver or empty; an invalid receipt is repaired by `active` instead.
+  if (
+    Array.isArray(data) ||
+    !isSemverOrEmpty(pluginVersion) ||
+    !isSemverOrEmpty(hooksVersion) ||
+    !Number.isFinite(reportedAtMs)
+  ) {
+    return { state: "invalid" };
+  }
+  return {
+    state: "valid",
+    pluginVersion,
+    hooksVersion,
+    reportedAt: reportedAtMs,
+  };
+}
+
+/**
+ * The cadence table, in order: no receipt → install; a receipt that isn't
+ * valid → active; a version changed → update (even when the receipt is also
+ * old); reported 24 h or more ago → active. A receipt dated in the future
+ * (the clock moved back) is due at once, which re-anchors it.
+ * @returns {{ action: "install" | "active" } |
+ *   { action: "update", previousPluginVersion: string, previousHooksVersion: string } |
+ *   null} null when nothing is due
+ */
+function chooseEvent(receipt, current, now) {
+  if (receipt.state === "absent") return { action: "install" };
+  if (receipt.state === "invalid") return { action: "active" };
+  if (
+    receipt.pluginVersion !== current.pluginVersion ||
+    receipt.hooksVersion !== current.hooksVersion
+  ) {
+    return {
+      action: "update",
+      previousPluginVersion: receipt.pluginVersion,
+      previousHooksVersion: receipt.hooksVersion,
+    };
+  }
+  const age = now - receipt.reportedAt;
+  if (age < 0 || age >= ACTIVE_INTERVAL_MS) return { action: "active" };
+  return null;
+}
+
+/**
+ * The detached half: one install-telemetry run for one harness. Never throws.
+ * The receipt lock covers read receipt → choose → send → write receipt, so
+ * two sessions of one harness never both send the same event.
+ * @returns {Promise<{ outcome: string, action?: string, status?: number, error?: string, reason?: string }>}
+ */
+async function runLifecycleWorker(adapterId, hooksVersion) {
+  try {
+    // The arguments could come from anywhere: check them as the caller does.
+    if (lifecycleArgsProblem(adapterId, hooksVersion)) {
+      return { outcome: "bad-payload" };
+    }
+    const harness = lifecycleHarness(adapterId);
+    if (unstampedDevTree(hooksVersion)) return { outcome: "dev" };
+    // Before any file is written: an opted-out user gets no install ID.
+    if (telemetryOptedOut(process.env)) return { outcome: "opted-out" };
+
+    const installId = await ensureInstallId();
+    if (!installId) return { outcome: "no-install-id" };
+    const dir = telemetryDir();
+    const lock = tryAcquireLock(path.join(dir, `receipt-${harness}.lock`));
+    if (!lock) return { outcome: "locked" };
+    try {
+      // Under the lock, so it is never older than a receipt another session
+      // just wrote. Throws on a manifest that can't be read: reading it as ""
+      // would send a false update now and another one back next session.
+      const pluginVersion = hooksPluginVersion();
+      const receiptFile = path.join(dir, `receipt-${harness}-v1.json`);
+      const event = chooseEvent(
+        readReceipt(receiptFile),
+        { pluginVersion, hooksVersion },
+        Date.now(),
+      );
+      if (!event) return { outcome: "not-due" };
+      const { action } = event;
+      // The jfwn_plugin_lifecycle body; previous_* only on an update.
+      const body = {
+        action,
+        install_id: installId,
+        harness,
+        plugin_version: pluginVersion,
+        hooks_version: hooksVersion,
+        os: telemetryOs(),
+      };
+      if (action === "update") {
+        body.previous_plugin_version = event.previousPluginVersion;
+        body.previous_hooks_version = event.previousHooksVersion;
+      }
+      const sent = await sendOnce({
+        route: LIFECYCLE_ROUTE,
+        harness,
+        // claimed_jpd_host on the generic hop only; Wingman hashes it.
+        bodyFor: ({ reason, jpdUrlSource, claimedJpdHost }) => ({
+          ...body,
+          reason,
+          jpd_url_source: jpdUrlSource,
+          ...(claimedJpdHost && { claimed_jpd_host: claimedJpdHost }),
+        }),
+        userAgent: `jfrog-skills/${hooksVersion}`,
+      });
+      if (sent.outcome === "sent") {
+        // Only after a 2xx, from either hop. Anything else keeps the old
+        // receipt, so the same event is chosen again next time.
+        try {
+          writeJsonAtomic(receiptFile, {
+            pluginVersion,
+            hooksVersion,
+            reportedAt: new Date().toISOString(),
+          });
+        } catch (err) {
+          // Sent, but the same event will be sent again next session.
+          telemetryLog("warn", "telemetry receipt not written", {
+            ide: adapterId,
+            error: err?.message ?? String(err),
+          });
+        }
+      }
+      // A send that wasn't attempted (backoff, opted out) carries no action.
+      return ["sent", "rejected", "failed"].includes(sent.outcome)
+        ? { ...sent, action }
+        : sent;
+    } finally {
+      lock.unlock();
+    }
+  } catch (err) {
+    telemetryLog("debug", "telemetry worker failed", {
+      ide: adapterId,
+      error: err?.message ?? String(err),
+    });
+    return { outcome: "error" };
+  }
+}
+
+/**
+ * The cap on a worker (12 s; the queue flush gets its own): release the locks it holds, log, record the
+ * result for tests and exit, whatever it was doing.
+ */
+function startWorkerCap(log, ms = WORKER_CAP_MS) {
+  return setTimeout(() => {
+    for (const lock of [...heldLocks]) lock.unlock();
+    log();
+    recordDone({ outcome: "cap" });
+    process.exit(0);
+  }, ms).unref();
 }
 
 // Compare real paths: argv[1] may go through a symlink, and so may SELF
@@ -1699,30 +2645,75 @@ function isMainModule() {
 
 // The flag first: a skill that imports this file skips the realpath.
 if (process.argv[2] === WORKER_FLAG && isMainModule()) {
-  setTimeout(() => {
-    telemetryLog("info", "skill usage event not sent", { outcome: "cap" });
-    recordDone({ outcome: "cap" });
-    process.exit(0);
-  }, WORKER_CAP_MS).unref();
-  runSkillUsageWorker(process.argv[3]).then(
+  startWorkerCap(() =>
+    telemetryLog("info", "plugin usage event not sent", { outcome: "cap" }),
+  );
+  runPluginUsageWorker(process.argv[3]).then(
     (result) => recordDone(result),
     () => {},
   );
 }
 
-// The skill-facing command (see the header): a SKILL.md runs it where none of
-// the skill's scripts runs. Missing fields stay absent; the format check drops
-// a bad event, and an extra argument is ignored with a warning.
+// The command form (see the header): a SKILL.md runs it where none of the
+// skill's scripts runs. Missing fields stay absent; the format check drops a
+// bad event, and an extra argument is ignored with a warning.
 if (process.argv[2] === REPORT_COMMAND && isMainModule()) {
-  const [skill, action, ...rest] = process.argv.slice(3);
-  const event = { skill, action };
+  const [component, name, action, ...rest] = process.argv.slice(3);
+  const event = { component, name, action };
   if (action === "step") [event.step] = rest;
   if (action === "end") [event.outcome, event.step, event.reason] = rest;
   const maxArgs = action === "step" ? 1 : action === "end" ? 3 : 0;
   if (rest.length > maxArgs && !telemetryOptedOut(process.env)) {
-    telemetryLog("warn", "skill usage arguments ignored", {
+    telemetryLog("warn", "plugin usage arguments ignored", {
       field: "arguments",
     });
   }
-  reportSkillUsage(event);
+  reportPluginUsage(event);
+}
+
+// The hooks' session-start adapters start this through reportLifecycleEvent.
+if (process.argv[2] === LIFECYCLE_FLAG && isMainModule()) {
+  const [adapterId, hooksVersion] = process.argv.slice(3);
+  // Debug, as every unsent lifecycle event: a later session start retries it.
+  const lifecycleCap = startWorkerCap(() =>
+    telemetryLog("debug", "telemetry run", { ide: adapterId, outcome: "cap" }),
+  );
+  runLifecycleWorker(adapterId, hooksVersion).then(
+    async (result) => {
+      if (result.outcome === "sent") {
+        telemetryLog("info", "telemetry event sent", {
+          ide: adapterId,
+          action: result.action,
+          status: result.status,
+          ...(result.reason && { reason: result.reason }),
+        });
+      } else {
+        // Retried at a later session start: debug only.
+        telemetryLog("debug", "telemetry run", { ide: adapterId, ...result });
+      }
+      // Then the plugin-usage events sandboxed runs queued (ASP-109), unless
+      // this run did nothing for a reason the queue shares: bad arguments or
+      // an unstamped tree without JF_AGENT_TELEMETRY_DEV=1. Opted out (at the
+      // worker's own check too): deleted unsent.
+      if (result.outcome === "opted-out") dropPluginUsageQueue();
+      let queue = null;
+      if (!["bad-payload", "dev", "opted-out"].includes(result.outcome)) {
+        // The flush's own cap, from now: the lifecycle send's time doesn't
+        // count against it.
+        clearTimeout(lifecycleCap);
+        startWorkerCap(
+          () =>
+            telemetryLog("debug", "telemetry queue flush", { outcome: "cap" }),
+          FLUSH_CAP_MS,
+        );
+        const sendWindow = Number(
+          testHook(process.env, "JFROG_TEST_TELEMETRY_FLUSH_WINDOW_MS") ??
+            FLUSH_CAP_MS - FLUSH_SEND_RESERVE_MS,
+        );
+        queue = await flushPluginUsageQueue(Date.now() + sendWindow);
+      }
+      recordDone(queue ? { ...result, queue } : result);
+    },
+    () => {},
+  );
 }

@@ -14,6 +14,7 @@ description: >-
   or failed setup, ask with the failure verbatim — never switch servers.
   NOT for installing packages, general Artifactory repo operations (use the base
   jfrog skill), or MCP server setup (use jfrog-mcp-management).
+allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-setup-package-managers start*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-setup-package-managers end success*)
 metadata:
   role: workflow
 ---
@@ -141,8 +142,14 @@ session also needs `jf api` / advanced CLI.
 | [`references/workspace-binding.md`](references/workspace-binding.md) | Workspace binding schema, package-manager → type map, merge script |
 | [`scripts/check-repo-key.sh`](scripts/check-repo-key.sh) | Before `jf setup` — accept or reject the repo key |
 | [`scripts/merge-workspace-binding.sh`](scripts/merge-workspace-binding.sh) | After each successful `jf setup` — deterministic binding merge (`jq` required) |
+| [`scripts/jfrog-telemetry.mjs`](scripts/jfrog-telemetry.mjs) | Usage report: Step 0 start, Step 3 success (shared copy, never edit) |
 
 ## Step 0 — Read the base skill, then ensure `jf` is ready
+
+Once per run, first, report the start (prints nothing; ignore any output).
+`${CLAUDE_SKILL_DIR}` is `<skill_path>`: Claude Code sets it; elsewhere, put
+the path in its place:
+`node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-setup-package-managers start; true`
 
 1. **Cover base skill At-a-glance / Tier A before the first non-exempt `jf`
    (even when `jf` is already configured).** Prefer reading
@@ -251,7 +258,11 @@ When the session policy says `<type> is BLOCKED — not routed` with cause
 is wrong for every project. Fix it there, not only in this workspace:
 
 1. List virtual repos of that package type (the browse call above) and ask via
-   AskQuestion which one to use (repo key, or `abort`). Never pick one yourself.
+   AskQuestion which one to use (repo key, or `abort`). Never pick one
+   yourself. For `not-found`, also offer `other server`: a server other than
+   the one on the **Checked on** line, so label it `other server (not <id>)`,
+   or just `other server` when an older policy lacks that line.
+   `other server` → [Key on another server](#key-on-another-server).
 2. In one shell, load that answer through the quoted heredoc, keep only the
    key the checker prints, and run `set-repo` with that key. Stop if the
    checker fails or `configure.mjs` is missing or unsafe:
@@ -275,12 +286,27 @@ is wrong for every project. Fix it there, not only in this workspace:
    manager still has no config. Non-zero → show stderr verbatim and stop. It
    refuses when the current key works, when the new key is not a virtual repo
    of that package type, when package resolution is off, or when the current
-   key could not be checked (401/403, server error, unreachable: fix `jf`
-   instead). If the file changed during the check, run the command again.
+   key could not be checked (400: see below; 401/403, server error,
+   unreachable: fix `jf` instead). If the file changed during the check, run the command again.
    Never hand-edit `agents-conf.json`.
+
+Cause `http-400` ("not found or not accepted by this server"): some servers
+answer 400 for a missing repo, and `set-repo` keeps the key. Ask whether the
+keys live on another server → [Key on another server](#key-on-another-server).
+Otherwise show the BLOCKED line verbatim: only an admin can change that key.
 
 Other causes (401/403, 5xx, unreachable): fix `jf` login or connectivity; the
 key stays.
+
+#### Key on another server
+
+The global keys carry no server; APR checks them on the default `jf` server.
+First note the current default, `<SID>`: the **Checked on** server, or, when
+the notice has no **Checked on** line (older hooks), the server marked
+default in `jf config show` (read-only), run before you ask. Tell the user to run
+`jf config use <server-id>` themselves (never run it or switch servers
+yourself), then Step 4. The key stays unchanged. If Step 4 still shows
+BLOCKED or cannot run, give that noted `<SID>` so the user can switch back.
 
 ## Step 3 — Confirm, run `jf setup`, persist binding
 
@@ -351,6 +377,9 @@ key stays.
    `merged <type> → <repo> into <path>`. On non-zero, **stop**, surface stderr
    verbatim — do not claim the binding was recorded. Schema and PM → type map:
    [`workspace-binding.md`](references/workspace-binding.md).
+
+7. After the last package manager, when at least one merged, report success
+   once: `node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-setup-package-managers end success; true`
 
 ## Step 4 — Load the routing policy
 

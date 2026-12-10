@@ -13,7 +13,8 @@ description: >-
   Also use when the user mentions jf, jfrog, artifactory, xray, distribution,
   evidence, apptrust, onemodel, graphql, workers, mission control, curation,
   advanced security, exposures, sast, or any JFrog product name.
-  Do NOT use this skill to install, add, remove, list, or manage MCP servers.
+  Do NOT use this skill to install, add, remove, list, or manage MCP servers,
+  or to set up or verify the JFrog plugin itself (that is jfrog-init).
 compatibility: >-
   Requires bash, jq, and awk on PATH (Git Bash or WSL on Windows), and Node.js 18
   or newer for the environment-check scripts (bash fallback if Node is missing).
@@ -21,7 +22,7 @@ compatibility: >-
   operations; without it, only MCP (Tier 1) is available.
 metadata:
   role: base
-  version: "0.49.0"
+  version: "0.50.0"
 ---
 
 # JFrog Skill

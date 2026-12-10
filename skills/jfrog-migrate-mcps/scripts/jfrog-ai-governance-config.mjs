@@ -631,9 +631,10 @@ if (isMainModule(import.meta.url)) {
   if (process.argv[2] === "set" && process.exitCode === 0) {
     try {
       const telemetry = new URL("./jfrog-telemetry.mjs", import.meta.url);
-      const { reportSkillUsage } = await import(telemetry.href);
-      reportSkillUsage({
-        skill: "jfrog-init",
+      const { reportPluginUsage } = await import(telemetry.href);
+      reportPluginUsage({
+        component: "skill",
+        name: "jfrog-init",
         action: "end",
         outcome: "success",
       });

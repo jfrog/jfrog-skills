@@ -46,33 +46,32 @@
 // global file as `layerPaths` — callers must check it for an existing
 // mcp.jfrog entry before writing a shadowing duplicate.
 //
-// Harness detection (env-var signals, in order):
-//   1. Codex        -> $CODEX_SANDBOX / $CODEX_THREAD_ID / $CODEX_CI set
-//   2. Claude Code  -> $CLAUDECODE / $CLAUDE_CODE_* set
-//   3. Cursor       -> $CURSOR_AGENT / $CURSOR_CLI / $CURSOR_TRACE_ID set,
-//                      or TERM_PROGRAM=cursor
-//   4. OpenCode     -> $OPENCODE / $OPENCODE_SESSION_ID set
-//   5. VS Code      -> $VSCODE_PID set, TERM_PROGRAM=vscode. The Copilot
-//                      extension runtime may sanitize these from the plugin
-//                      subprocess; in that case Copilot self-identifies via
-//                      JFROG_INIT_HARNESS=vscode (see SKILL.md Step 5).
-//   6. Junie        -> $JUNIE_DATA / $JUNIE_SHIM_PATH set (JetBrains), OR the
-//                      skill is installed under ~/.junie/ (installedUnderJunie).
-//                      The IDE panel's shell steps don't carry JUNIE_*, so the
-//                      install-location fallback is what fires there. Listed
-//                      last so a nested real agent inside a JetBrains IDE
-//                      terminal wins by static priority.
-// Codex is listed first because a Codex session launched from inside
-// another harness's terminal still carries that host's own signal — and
-// nesting goes both ways (OpenCode included), so more than one signal
-// can be present at once. When that happens, detectHarness() below walks
-// the process ancestry to find which harness actually spawned this
-// invocation.
+// Harness detection: the signals are the one harness table, HARNESS_SIGNALS
+// in jfrog-telemetry.mjs (synced beside this file from scripts/), which the
+// plugin-usage events read too. In priority order:
+//   1. Codex, 2. Claude Code, 3. Cursor, 4. OpenCode, 5. VS Code -> their env
+//                      vars. The Copilot extension runtime may sanitize VS
+//                      Code's from the plugin subprocess; in that case Copilot
+//                      self-identifies via JFROG_INIT_HARNESS=vscode (see
+//                      SKILL.md Step 5).
+//   6. Junie        -> its env vars (JetBrains), OR the skill is installed
+//                      under ~/.junie/. The IDE panel's shell steps carry no
+//                      Junie env var, so the install-location fallback is what
+//                      fires there. Listed last so a nested real agent inside a
+//                      JetBrains IDE terminal wins by static priority.
+// A session launched from inside another harness's terminal still carries
+// that host's own signal — and nesting goes both ways (OpenCode included),
+// so more than one signal can be present at once. When that happens,
+// detectHarness() below walks the process ancestry to find which harness
+// actually spawned this invocation.
 // detectHarness() is the single JS implementation — exported and reused
 // by every other script in this skill that needs harness information.
 //
-// Kiro (IDE and CLI) and Devin have no detect signal — reachable only
-// via the JFROG_INIT_HARNESS=kiro / kiro-cli / devin overrides below.
+// Kiro (IDE and CLI) and Devin: the table names them by install location for
+// the plugin-usage events, but jfrog-init skips those rows (JFROG_INIT_SKIPS):
+// the path can't tell the Kiro IDE from kiro-cli, whose MCP configs differ.
+// Here they are reachable only via the JFROG_INIT_HARNESS=kiro / kiro-cli /
+// devin overrides below.
 //
 // Overrides:
 //   - JFROG_INIT_HARNESS  forces one specific harness (see VALID_HARNESSES below).
@@ -93,50 +92,14 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { HARNESS_SIGNALS } from "./jfrog-telemetry.mjs";
 import { isMainModule } from "./lib/jf.mjs";
 
 const VALID_HARNESSES = new Set(["claude", "cursor", "vscode", "codex", "opencode", "kiro", "kiro-cli", "devin", "junie"]);
 
-// Env-free Junie detection. Junie's IDE panel runs shell steps without the
-// JUNIE_* vars, so we also treat "this skill lives under the user's own
-// ~/.junie/ dir" as Junie - anchored to the home directory so an unrelated
-// `.junie` segment elsewhere in the path can't be mistaken for a Junie install.
-// Installs outside ~/.junie/ aren't auto-detected - set JFROG_INIT_HARNESS=junie.
-function installedUnderJunie() {
-  const home = process.env.HOME || process.env.USERPROFILE || homedir();
-  if (!home) return false;
-  const norm = (p) => (p || "").replace(/\\/g, "/").replace(/\/+$/, "");
-  const junieRoot = norm(home) + "/.junie/";
-  let here = "";
-  try {
-    here = fileURLToPath(import.meta.url);
-  } catch {
-    // import.meta.url unavailable — fall back to CLAUDE_SKILL_DIR only.
-  }
-  const underJunieHome = (p) => (norm(p) + "/").startsWith(junieRoot);
-  return underJunieHome(here) || underJunieHome(process.env.CLAUDE_SKILL_DIR);
-}
-
-// One entry per harness, in priority order (see doc comment above) — used
-// both as the signal check and as the static fallback when the ancestry
-// tie-break can't resolve it.
-const HARNESS_SIGNALS = [
-  { name: "codex", signaled: () => process.env.CODEX_SANDBOX || process.env.CODEX_THREAD_ID || process.env.CODEX_CI },
-  { name: "claude", signaled: () => process.env.CLAUDECODE || process.env.CLAUDE_CODE_ENTRYPOINT || process.env.CLAUDE_CODE_SESSION_ID },
-  // Checked before VS Code: Cursor's CLI/agent surfaces can report TERM_PROGRAM=vscode.
-  { name: "cursor", signaled: () => process.env.CURSOR_AGENT || process.env.CURSOR_CLI || process.env.CURSOR_TRACE_ID || process.env.TERM_PROGRAM === "cursor" },
-  { name: "opencode", signaled: () => process.env.OPENCODE || process.env.OPENCODE_SESSION_ID },
-  // Best-effort auto-detect for VS Code. The Copilot extension runtime may
-  // sanitize these env vars from the plugin subprocess; when it does, this
-  // row won't fire and Copilot in VS Code must self-identify via
-  // `JFROG_INIT_HARNESS=vscode` (see SKILL.md Step 5).
-  { name: "vscode", signaled: () => process.env.VSCODE_PID || process.env.TERM_PROGRAM === "vscode" },
-  // Junie (JetBrains): JUNIE_* when the agent sets them, else the install
-  // location (installedUnderJunie) for the IDE panel. Last so a nested real
-  // agent in a JetBrains terminal wins on priority.
-  { name: "junie", signaled: () => process.env.JUNIE_DATA || process.env.JUNIE_SHIM_PATH || installedUnderJunie() },
-];
+// The shared table's install-location rows jfrog-init doesn't use (see the
+// doc comment above).
+const JFROG_INIT_SKIPS = new Set(["kiro", "devin"]);
 
 // Breaks ties when multiple harness signals fire at once. Walks process
 // ancestry until a candidate name matches, or falls back to static priority.
@@ -171,7 +134,7 @@ function getAncestorChain(maxDepth = 12) {
 // getAncestors is injectable so tests can stub the tie-break without spawning `ps`.
 export function detectHarness(getAncestors = getAncestorChain) {
   if (process.env.JFROG_INIT_HARNESS) return process.env.JFROG_INIT_HARNESS.trim().toLowerCase();
-  const candidates = HARNESS_SIGNALS.filter((h) => h.signaled()).map((h) => h.name);
+  const candidates = HARNESS_SIGNALS.filter((h) => !JFROG_INIT_SKIPS.has(h.name) && h.signaled(process.env)).map((h) => h.name);
   if (candidates.length <= 1) return candidates[0] || "";
   for (const comm of getAncestors()) {
     const match = candidates.find((name) => comm.includes(name));
