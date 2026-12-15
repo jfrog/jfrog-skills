@@ -126,6 +126,7 @@ jobs:
           VERSION: ${{ env.VERSION }}
           VERSION_BUMPS: ${{ toJson(matrix.version_bumps) }}
           PIN_UPDATES: ${{ toJson(matrix.pin_updates) }}
+          HARNESS: ${{ toJson(matrix.harness) }}
         run: python3 .github/scripts/jfrog-sync-plugins.py copy
 
       # Kiro ships generated steering/ from skills/. Other plugins only need

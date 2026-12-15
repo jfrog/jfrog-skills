@@ -173,6 +173,153 @@ class TestCopyPinUpdates(unittest.TestCase):
             sync.copy_skills_folder()
 
 
+class TestCopyHarnessFilter(unittest.TestCase):
+    """AX-2615: a plugin with `harness` gets only its harness files."""
+
+    HARNESS_FILES = ("common", "claude", "cursor", "vscode", "codex")
+
+    def setUp(self):
+        self._tmpdir = tempfile.TemporaryDirectory()
+        root = Path(self._tmpdir.name)
+        self.plugin = root / "plugin"
+        self.plugin.mkdir()
+        self.upstream = root / "upstream"
+        refs = self.upstream / "skills" / "mcp" / "references"
+        refs.mkdir(parents=True)
+        for name in self.HARNESS_FILES:
+            (refs / f"harness-{name}.md").write_text(f"# {name}\n")
+        (refs / "key-rules.md").write_text("See [common](harness-common.md#a).\n")
+        (self.upstream / "skills" / "mcp" / "SKILL.md").write_text(
+            "Read [references/harness-common.md](references/harness-common.md).\n"
+        )
+        # Another skill's own harness files are filtered the same way.
+        other = self.upstream / "skills" / "other" / "references"
+        other.mkdir(parents=True)
+        (other / "harness-cursor.md").write_text("# other cursor\n")
+        (other / "harness-claude.md").write_text("# other claude\n")
+        # A script whose name starts with harness- is not a reference file.
+        scripts = self.upstream / "skills" / "mcp" / "scripts"
+        scripts.mkdir()
+        (scripts / "detect-harness.mjs").write_text("export {};\n")
+
+        self._orig_plugin_dir = sync.PLUGIN_DIR
+        self._orig_upstream_dir = sync.UPSTREAM_DIR
+        sync.PLUGIN_DIR = self.plugin
+        sync.UPSTREAM_DIR = self.upstream
+        self._env_backup = {
+            key: os.environ.get(key)
+            for key in ("DEST_PREFIX", "VERSION", "PIN_UPDATES", "VERSION_BUMPS", "HARNESS")
+        }
+        os.environ["DEST_PREFIX"] = ""
+        os.environ["PIN_UPDATES"] = "[]"
+        os.environ["VERSION_BUMPS"] = "[]"
+
+    def tearDown(self):
+        sync.PLUGIN_DIR = self._orig_plugin_dir
+        sync.UPSTREAM_DIR = self._orig_upstream_dir
+        for key, value in self._env_backup.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self._tmpdir.cleanup()
+
+    def copied(self) -> list[str]:
+        skills = self.plugin / "skills"
+        return sorted(p.relative_to(skills).as_posix() for p in skills.rglob("*") if p.is_file())
+
+    def test_keeps_common_and_the_listed_harness(self):
+        os.environ["HARNESS"] = json.dumps(["claude"])
+        sync.copy_skills_folder()
+        self.assertEqual(
+            self.copied(),
+            [
+                "mcp/SKILL.md",
+                "mcp/references/harness-claude.md",
+                "mcp/references/harness-common.md",
+                "mcp/references/key-rules.md",
+                "mcp/scripts/detect-harness.mjs",
+                "other/references/harness-claude.md",
+            ],
+        )
+
+    def test_without_the_field_copies_everything(self):
+        for value in (None, "null", "[]", ""):
+            with self.subTest(value=value):
+                if value is None:
+                    os.environ.pop("HARNESS", None)
+                else:
+                    os.environ["HARNESS"] = value
+                sync.copy_skills_folder()
+                self.assertEqual(len(self.copied()), 10)
+                refs = self.plugin / "skills" / "mcp" / "references"
+                for name in self.HARNESS_FILES:
+                    self.assertTrue((refs / f"harness-{name}.md").is_file(), name)
+
+    def test_several_harnesses(self):
+        os.environ["HARNESS"] = json.dumps(["cursor", "vscode"])
+        sync.copy_skills_folder()
+        refs = sorted(p.name for p in (self.plugin / "skills" / "mcp" / "references").iterdir())
+        self.assertEqual(
+            refs,
+            ["harness-common.md", "harness-cursor.md", "harness-vscode.md", "key-rules.md"],
+        )
+        other = sorted(p.name for p in (self.plugin / "skills" / "other" / "references").iterdir())
+        self.assertEqual(other, ["harness-cursor.md"])
+
+    def test_dest_prefix(self):
+        os.environ["DEST_PREFIX"] = "plugins/jfrog"
+        os.environ["HARNESS"] = json.dumps(["claude"])
+        sync.copy_skills_folder()
+        refs = self.plugin / "plugins" / "jfrog" / "skills" / "mcp" / "references"
+        self.assertTrue((refs / "harness-claude.md").is_file())
+        self.assertFalse((refs / "harness-cursor.md").exists())
+
+    def test_a_link_to_a_dropped_file_fails(self):
+        refs = self.upstream / "skills" / "mcp" / "references"
+        (refs / "key-rules.md").write_text("Per [harness-cursor.md](harness-cursor.md#sandbox).\n")
+        os.environ["HARNESS"] = json.dumps(["claude"])
+        with self.assertRaises(SystemExit):
+            sync.copy_skills_folder()
+
+    def test_a_link_from_another_skill_or_a_reference_definition_fails(self):
+        (self.upstream / "skills" / "other" / "SKILL.md").write_text(
+            "[x]: ../mcp/references/harness-vscode.md\n"
+        )
+        os.environ["HARNESS"] = json.dumps(["claude"])
+        with self.assertRaises(SystemExit):
+            sync.copy_skills_folder()
+
+    def test_plain_names_and_urls_are_not_links(self):
+        (self.upstream / "skills" / "mcp" / "references" / "key-rules.md").write_text(
+            "See harness-cursor.md, or [docs](https://example.com/harness-cursor.md).\n"
+        )
+        os.environ["HARNESS"] = json.dumps(["claude"])
+        sync.copy_skills_folder()
+        self.assertFalse((self.plugin / "skills" / "mcp" / "references" / "harness-cursor.md").exists())
+
+    def test_unknown_or_invalid_harness_fails(self):
+        for value in (["claud"], ["../x"], [""], [1]):
+            with self.subTest(value=value):
+                os.environ["HARNESS"] = json.dumps(value)
+                with self.assertRaises(SystemExit):
+                    sync.copy_skills_folder()
+
+
+class TestPluginsJsonHarness(unittest.TestCase):
+    def test_only_claude_plugin_sets_harness(self):
+        data = json.loads((REPO_ROOT / ".github" / "plugins.json").read_text())
+        harness = {p["name"]: p.get("harness") for p in data["plugins"]}
+        self.assertEqual(harness.pop("claude-plugin"), ["claude"])
+        self.assertEqual(set(harness.values()), {None})
+
+    def test_workflow_passes_harness_to_the_copy(self):
+        text = (REPO_ROOT / ".github" / "workflows" / "sync-plugins.yml").read_text()
+        copy = text[text.index("name: Copy skills into plugin") :]
+        copy = copy[: copy.index("run: python3 .github/scripts/jfrog-sync-plugins.py copy")]
+        self.assertIn("HARNESS: ${{ toJson(matrix.harness) }}", copy)
+
+
 class TestSyncPluginsWorkflowKiroSteering(unittest.TestCase):
     """AX-2253: Kiro sync PRs must regenerate steering/ after the skills copy."""
 
