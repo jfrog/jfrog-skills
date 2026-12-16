@@ -24,8 +24,11 @@ USAGE: str = "usage: jfrog-sync-plugins.py matrix|copy"
 HARNESS_FILES: str = "*/references/harness-*.md"  # per-harness skill references, under skills/
 COMMON_HARNESS_FILE: str = "harness-common.md"     # shared by every harness, always kept
 HARNESS_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-# Inline links `](target)` and reference definitions `[id]: target`.
-MD_LINK = re.compile(r"\]\(([^)\s]+)\)|^\s*\[[^\]]+\]:\s*(\S+)", re.M)
+# Inline links `](target)` and reference definitions `[id]: target`, with an
+# optional title or a target in <angle brackets>.
+MD_LINK = re.compile(
+    r"\]\(\s*(?:<([^>]*)>|([^)\s]+))|^\s*\[[^\]]+\]:\s*(?:<([^>]*)>|(\S+))", re.M
+)
 
 
 def fail(msg: str) -> None:
@@ -75,6 +78,18 @@ def load_json_list(env_name: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def load_harness() -> list:
+    """HARNESS as a list; [] when unset or null. Any other non-list fails, so a
+    typo cannot turn the filter off."""
+    raw: str = os.environ.get("HARNESS", "").strip()
+    if raw in ("", "null"):
+        return []
+    data = json.loads(raw)
+    if not isinstance(data, list):
+        fail(f"HARNESS must be a JSON array, got {raw}")
+    return data
+
+
 def resolve_json_parent(data: dict, dotted_path: str) -> tuple[dict | list, str | int]:
     """Walk a dotted JSON path; return (parent, leaf_key) for the final field.
 
@@ -115,7 +130,7 @@ def copy_skills_folder() -> None:
     dest_prefix: str = os.environ.get("DEST_PREFIX", "").strip("/")
     bumps: list[dict] = load_json_list("VERSION_BUMPS")
     pins: list[dict] = load_json_list("PIN_UPDATES")
-    harnesses: list = load_json_list("HARNESS")
+    harnesses: list = load_harness()
     version: str = os.environ.get("VERSION", "").strip()
 
     src: Path = UPSTREAM_DIR / SOURCE
@@ -162,7 +177,7 @@ def filter_harness_files(skills_dir: Path, harnesses: list) -> None:
     Example: HARNESS=["claude"] keeps harness-common.md and harness-claude.md.
     """
     for name in harnesses:
-        if not isinstance(name, str) or not HARNESS_NAME.match(name):
+        if not isinstance(name, str) or not HARNESS_NAME.match(name) or name == "common":
             fail(f"HARNESS: invalid harness name {name!r}")
         if not list(skills_dir.glob(f"*/references/harness-{name}.md")):
             fail(f"HARNESS: no skill has references/harness-{name}.md")
@@ -178,7 +193,7 @@ def filter_harness_files(skills_dir: Path, harnesses: list) -> None:
     dangling: list[str] = []
     for md in sorted(skills_dir.rglob("*.md")):
         for match in MD_LINK.finditer(md.read_text(encoding="utf-8")):
-            target: str = (match.group(1) or match.group(2)).split("#", 1)[0]
+            target: str = next(group for group in match.groups() if group).split("#", 1)[0]
             if not target or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target):
                 continue  # same-file anchor or URL
             if (md.parent / target).resolve() in dropped:

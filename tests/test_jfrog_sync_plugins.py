@@ -298,8 +298,28 @@ class TestCopyHarnessFilter(unittest.TestCase):
         sync.copy_skills_folder()
         self.assertFalse((self.plugin / "skills" / "mcp" / "references" / "harness-cursor.md").exists())
 
+    def test_a_link_with_a_title_or_angle_brackets_fails(self):
+        refs = self.upstream / "skills" / "mcp" / "references"
+        for text in (
+            '[x](harness-cursor.md "Cursor")\n',
+            "[x](<harness-cursor.md>)\n",
+            "[x]: <harness-cursor.md>\n",
+        ):
+            with self.subTest(text=text):
+                (refs / "key-rules.md").write_text(text)
+                os.environ["HARNESS"] = json.dumps(["claude"])
+                with self.assertRaises(SystemExit):
+                    sync.copy_skills_folder()
+
+    def test_harness_that_is_not_a_list_fails(self):
+        for value in ('"claude"', '{"claude": true}', "1"):
+            with self.subTest(value=value):
+                os.environ["HARNESS"] = value
+                with self.assertRaises(SystemExit):
+                    sync.copy_skills_folder()
+
     def test_unknown_or_invalid_harness_fails(self):
-        for value in (["claud"], ["../x"], [""], [1]):
+        for value in (["claud"], ["../x"], [""], [1], ["common"]):
             with self.subTest(value=value):
                 os.environ["HARNESS"] = json.dumps(value)
                 with self.assertRaises(SystemExit):
