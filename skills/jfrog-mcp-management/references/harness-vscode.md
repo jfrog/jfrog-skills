@@ -1,11 +1,11 @@
 # Harness: VS Code (GitHub Copilot)
 
 VS Code-specific config for the `jfrog-mcp-management` skill. Read this together
-with [harness-common.md](harness-common.md) (shared entry shape and success
+with [harness-common.md](harness-common.md) (shared entry rules and success
 criterion). You reached this file because the harness is the VS Code editor
 (`TERM_PROGRAM=vscode`, no `CURSOR_*` set). This targets the VS Code **editor**
 with Copilot MCP support — not the standalone GitHub Copilot terminal CLI, which
-has no `mcp.json` or editor UI and uses the Fallback path instead.
+has no `mcp.json` or editor UI and uses harness-fallback.md instead.
 
 > **VS Code differs from the others in three ways:** the top-level key is
 > **`servers`** (not `mcpServers`); the default scope is **user-level** (not

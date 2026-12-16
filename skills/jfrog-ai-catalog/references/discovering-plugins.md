@@ -5,7 +5,7 @@ List-all and versions go through the **Agent Guard**.
 ## List plugins (page through the catalog)
 
 ```bash
-npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard \
+npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.35.0 \
   --list-agent-plugins --project "<PROJECT>" [--name <PATTERN>] --server "<SERVER_ID>" [--page-size <N>] [--cursor <C>] [--format json]
 ```
 
@@ -69,7 +69,7 @@ line instead:
 ## A plugin's versions and hosting repos
 
 ```bash
-npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard \
+npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.35.0 \
   --list-agent-plugin-versions --project "<PROJECT>" --agent-plugin "<slug>" --server "<SERVER_ID>" [--page-size <N>] [--cursor <C>] [--format json]
 # JSON: versions[].version, versions[].locations[].repoKey (page through with cursor like above)
 ```

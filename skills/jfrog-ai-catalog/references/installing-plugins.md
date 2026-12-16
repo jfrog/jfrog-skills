@@ -62,7 +62,7 @@ the plugin lives in only one repo. So **the first install step is always** to lo
 up where the slug is hosted with the Agent Guard:
 
 ```bash
-npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard \
+npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.35.0 \
   --list-agent-plugin-versions --project "<PROJECT>" --agent-plugin "<slug>" --server "<SERVER_ID>" --format json
 # read versions[].version and versions[].locations[].repoKey
 ```

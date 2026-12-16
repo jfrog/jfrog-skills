@@ -1,7 +1,7 @@
 # Harness: Cursor
 
 Cursor-specific config for the `jfrog-mcp-management` skill. Read this together
-with [harness-common.md](harness-common.md) (shared entry shape and success
+with [harness-common.md](harness-common.md) (shared entry rules and success
 criterion). You reached this file because the harness is Cursor (`CURSOR_AGENT`
 / `CURSOR_CLI` / `CURSOR_TRACE_ID`).
 
@@ -25,6 +25,35 @@ launching shell (see [persisting-env-vars.md](persisting-env-vars.md)); values
 are picked up on next launch. If a required `${env:VAR}` is unset the Agent
 Guard fails at startup — confirm the export before restart. Never write a raw
 secret.
+
+## Full entry shape
+
+The Agent Guard entry. Copy it exactly; fill in the `<...>` values, and add one
+`env` line for each required input, written as "Value reference" above says
+(including any `Bearer ` prefix).
+
+```json
+{
+  "mcpServers": {
+    "<spec.packageName>": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "--yes",
+        "--registry",
+        "<REGISTRY_URL>",
+        "@jfrog/agent-guard",
+        "--server",
+        "<SERVER_ID>"
+      ],
+      "env": {
+        "_JF_ARGS": "project=<JFROG_PROJECT_KEY>&mcp=<spec.packageName>",
+        "<ENV_VAR_OR_HEADER_NAME>": "${env:<ENV_VAR_OR_HEADER_NAME>}"
+      }
+    }
+  }
+}
+```
 
 ## Enable
 

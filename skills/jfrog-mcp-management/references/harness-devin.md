@@ -2,7 +2,7 @@
 
 Devin-specific config for the `jfrog-mcp-management` skill (Devin CLI and
 Devin Local in Devin Desktop). Read this together with
-[harness-common.md](harness-common.md) (shared entry shape and success
+[harness-common.md](harness-common.md) (shared entry rules and success
 criterion). You reached this file because Step A matched **Devin**: your
 system prompt / system instructions identify you as Devin. The environment
 script does not detect Devin.
@@ -72,6 +72,35 @@ Never write a raw secret.
 
 `${env:…}` / `${file:…}` are for the upstream MCP's own secrets and inputs —
 never for JFrog Agent Guard credentials.
+
+## Full entry shape
+
+The Agent Guard entry. Copy it exactly; fill in the `<...>` values, and add one
+`env` line for each required input, written as "Value reference" above says
+(including any `Bearer ` prefix).
+
+```json
+{
+  "mcpServers": {
+    "<spec.packageName>": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "--yes",
+        "--registry",
+        "<REGISTRY_URL>",
+        "@jfrog/agent-guard",
+        "--server",
+        "<SERVER_ID>"
+      ],
+      "env": {
+        "_JF_ARGS": "project=<JFROG_PROJECT_KEY>&mcp=<spec.packageName>",
+        "<ENV_VAR_OR_HEADER_NAME>": "${env:<ENV_VAR_OR_HEADER_NAME>}"
+      }
+    }
+  }
+}
+```
 
 ## Enable
 

@@ -2,7 +2,7 @@
 
 Kiro-specific config for the `jfrog-mcp-management` skill (Kiro IDE and
 `kiro-cli`). Read this together with [harness-common.md](harness-common.md)
-(shared entry shape and success criterion). You reached this file because
+(shared entry rules and success criterion). You reached this file because
 Step A matched **Kiro**: your system prompt / system instructions identify
 you as Kiro (Kiro IDE or `kiro-cli`). The environment script does not detect
 Kiro. Config, key, and env syntax are identical on both surfaces — no need to
@@ -36,6 +36,35 @@ Kiro also gates env var expansion: an unapproved `${VAR_NAME}` triggers a
 one-time approval popup (setting **Mcp Approved Env Vars**) before the value
 is substituted. If a server starts with the value missing, tell the user to
 approve it there.
+
+## Full entry shape
+
+The Agent Guard entry. Copy it exactly; fill in the `<...>` values, and add one
+`env` line for each required input, written as "Value reference" above says
+(including any `Bearer ` prefix).
+
+```json
+{
+  "mcpServers": {
+    "<spec.packageName>": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "--yes",
+        "--registry",
+        "<REGISTRY_URL>",
+        "@jfrog/agent-guard",
+        "--server",
+        "<SERVER_ID>"
+      ],
+      "env": {
+        "_JF_ARGS": "project=<JFROG_PROJECT_KEY>&mcp=<spec.packageName>",
+        "<ENV_VAR_OR_HEADER_NAME>": "${<ENV_VAR_OR_HEADER_NAME>}"
+      }
+    }
+  }
+}
+```
 
 ## Enable
 

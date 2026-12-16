@@ -2,7 +2,7 @@
 
 Junie-specific config for the `jfrog-mcp-management` skill (JetBrains IDE panel
 and the Junie CLI). Read this together with [harness-common.md](harness-common.md)
-(shared entry shape and success criterion). You reached this file because Step A
+(shared entry rules and success criterion). You reached this file because Step A
 matched **Junie**: your system prompt / system instructions identify you as
 Junie. Config is the same on both surfaces.
 
@@ -53,6 +53,36 @@ example — may not reach the server; it must be
 in Junie's own environment (set before Junie starts, see above). This is why
 JFrog credentials come from the `jf` config via `--server`.
 
+## Full entry shape
+
+The Agent Guard entry. Copy it exactly; fill in the `<...>` values, and add one
+`env` line for each required input, written as "Value reference" above says.
+Non-secret inputs are literals in `env`; secrets are never in the file (see
+Value reference).
+
+```json
+{
+  "mcpServers": {
+    "<spec.packageName>": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "--yes",
+        "--registry",
+        "<REGISTRY_URL>",
+        "@jfrog/agent-guard",
+        "--server",
+        "<SERVER_ID>"
+      ],
+      "env": {
+        "_JF_ARGS": "project=<JFROG_PROJECT_KEY>&mcp=<spec.packageName>",
+        "<NON_SECRET_INPUT_NAME>": "<literal value>"
+      }
+    }
+  }
+}
+```
+
 ## Enable
 
 Junie picks up `mcp.json` automatically. If a newly added server does not appear,
@@ -86,7 +116,7 @@ troubleshooting in [key-rules-and-troubleshooting.md](key-rules-and-troubleshoot
   call**, same as every harness. Junie has no native prompt, so ask in plain text
   if it's unresolved.
 - Installed MCPs are ALWAYS the stdio Agent Guard entry from
-  [harness-common.md](harness-common.md) — never a top-level `url` (that bypasses
+  **Full entry shape** above — never a top-level `url` (that bypasses
   the Agent Guard), even though Junie's `mcp.json` accepts `url` servers.
 - On remove, if the entry used an exported secret, tell the user they can unset
   it; never echo the value.

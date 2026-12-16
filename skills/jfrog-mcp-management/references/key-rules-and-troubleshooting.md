@@ -10,13 +10,13 @@ Reference for the Install and List flows of the `jfrog-mcp-management` skill.
   Capitalizing the brand (`@JFrog`) points at a different/nonexistent scope and
   breaks the command. Use the exact lowercase string in every command and config
   entry.
-- **`npx` arg order:** `--yes`, `--registry "<REGISTRY_URL>"`, `@jfrog/agent-guard`, then
-  agent guard flags. Canonical invocation:
-  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard`. Both `--yes` and
+- **`npx` arg order:** `--yes`, `--registry "<REGISTRY_URL>"`, the package, then
+  agent guard flags. One-off commands:
+  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`. MCP
+  entries: copy your harness file's Full entry shape. Both `--yes` and
   `--registry` MUST precede the package name or `npx` falls back to the default
   registry (404) and may block on a no-TTY prompt.
-- **Always `"type": "stdio"`** pointing at
-  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard`, even for
+- **Always `"type": "stdio"`**: copy your harness file's entry, even for
   remote-only catalog MCPs (the agent guard proxies them). `"http"`, `"sse"`,
   or a top-level `"url"` bypass the agent guard. **One exception:** when
   `--inspect` returned `routing.target: "gateway"` with a non-empty
@@ -41,13 +41,13 @@ Reference for the Install and List flows of the `jfrog-mcp-management` skill.
   after Pre-flight, STOP and ask the user. NEVER invent or
   guess JFrog project keys or server IDs.
 - Package name MUST come from the catalog (`--inspect` / `--list-available`).
-  NEVER guess. NEVER install MCPs outside the agent guard. NEVER use
+  NEVER guess. This skill installs MCPs through Agent Guard. NEVER use
   Fetch/WebFetch for catalog calls.
 - **Non-zero Agent Guard exit → classify, never invent a fallback install.**
   Retryable fingerprints retry; catalog miss → List; **any other stderr is a
   hard stop** (show it, do not retry, do not fall back to the usual MCP install
   routes that skip the approved catalog and Agent Guard as the MCP proxy). See
-  [Classify npx @jfrog/agent-guard failures](#classify-npx-jfrogagent-guard-failures).
+  [Classify Agent Guard failures](#classify-agent-guard-failures).
 - NEVER pipe a catalog command through `python3`, and NEVER capture it with
   `2>&1` — `npx`/`npm` writes progress to stderr, which corrupts the output
   stream. For `--list-available` present the compact TSV it prints; for
@@ -58,14 +58,14 @@ Reference for the Install and List flows of the `jfrog-mcp-management` skill.
   `${VAR_NAME}`. NEVER show tokens / API keys.
 - NEVER try another JFrog server; every command uses the AI Governance server.
 
-## Classify npx @jfrog/agent-guard failures
+## Classify Agent Guard failures
 
 Show the error verbatim. Ignore `npm warn` noise — except `npm warn invalid
 config registry=…`, which names the cause of a self-inflicted E404. Match
 **one** bucket from stderr. Fingerprints below are the live strings; if a
-match fails, re-check
-`npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard --version` rather
-than assuming a pinned release. A **hard stop** means: do not fall back to
+match fails, read the version from the failing command or entry: the `@x.y.z`
+in its package spec; a bare entry runs the latest published release. Do this
+rather than assuming a pinned release. A **hard stop** means: do not fall back to
 the usual MCP install routes that skip the approved catalog and Agent Guard
 as the MCP proxy.
 
@@ -77,11 +77,14 @@ nothing (no config entry, no export or `read` line, no TOML), and do not retry.
    npx package-fetch **403**, DNS/`ENOTFOUND`, timeout/`ETIMEDOUT`, connection
    refused/`ECONNREFUSED`. Agent Guard never started. Two self-inflicted causes
    look identical to a real outage, so rule both out first: (a) `--yes` and
-   `--registry <REGISTRY_URL>` must precede `@jfrog/agent-guard`, and (b)
+   `--registry <REGISTRY_URL>` must come first, before the package, and (b)
    `<REGISTRY_URL>` must be substituted with a real URL — npm discards an
    invalid `--registry` value, falls back to the default registry, and returns
    the same E404, so compare it against the URL npm reports contacting. Fix and
-   retry if either is wrong. Otherwise tell the user the registry could not be
+   retry if either is wrong. E404 / `ETARGET` for a pinned Agent Guard version
+   (the package spec ends in `@` and a version) → the registry
+   (`JFROG_AGENT_GUARD_REPO` if set) does not have that version yet; ask your
+   admin to make it available. Otherwise tell the user the registry could not be
    reached, point them at [Troubleshooting](#troubleshooting) (proxy/VPN,
    blocked or wrong registry, curation policy), and **stop**.
 2. **Catalog miss (retry via List).** `not found in curated list` — the catalog
@@ -153,9 +156,8 @@ Steps:
    - **OAuth (remote)** — re-run `--login`.
    - **Static-token (remote)** — this harness's **Value reference** is set.
    - **Local (stdio)** — spawn/runtime error.
-   Last resort: run the same command as the config entry in a terminal
-   (`npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard` plus that
-   entry's `--server` / `_JF_ARGS`, with `JF_AGENT_GUARD_LOG_LEVEL=debug`).
+   Last resort: run the entry's exact `command` + `args` + `env` from the
+   config in a terminal, with `JF_AGENT_GUARD_LOG_LEVEL=debug`.
    This is an MCP stdio process — it will block until you stop it. Read
    stderr. Do not start by writing a wrapper script.
 
@@ -180,7 +182,10 @@ row in [harness-common.md](harness-common.md).
   `JF_AGENT_GUARD_LOG_LEVEL=debug` exported and read the single eligibility
   record it prints. Never paste an access token from that output.
 - **Configured server missing from the harness's list or Verify** —
-  rejected/pending. Re-run the enable/verify step (Install → Step 4a).
+  rejected/pending. Re-run the enable/verify step (Install → Step 4a). On
+  Claude Code, see "Blocked by managed settings" in your harness file.
+- **`Cannot add MCP server "<n>": not allowed by enterprise policy`** (Claude
+  Code) — see "Blocked by managed settings" in your harness file.
 - **MCP still appears as approved (or won't go away) after editing the config**
   — on harnesses that pre-approve via files (e.g. Claude Code), approval state
   lives in plain JSON arrays read at session start (nothing cached, so `npm
@@ -211,8 +216,8 @@ row in [harness-common.md](harness-common.md).
   shell and restart the agent.
 - **Network / proxy / DNS error** — outside the agent guard's scope; tell the
   user and stop. This is package-unreachable per
-  [Classify npx @jfrog/agent-guard failures](#classify-npx-jfrogagent-guard-failures)
-  — never install the MCP by any other means as a workaround. Before stopping,
+  [Classify Agent Guard failures](#classify-agent-guard-failures)
+  — this skill stops here and does not work around the error. Before stopping,
   though: in a Cursor sandbox agent a `403` on a JFrog host is the sandbox
   allowlist and has a concrete fix — see the "403 … in a Cursor sandbox agent"
   entry below.
@@ -231,5 +236,5 @@ row in [harness-common.md](harness-common.md).
   `required_permissions: ["full_network"]`; if it still 403s, has no effect, or
   the param isn't on the Shell tool, create `~/.cursor/sandbox.json` (or the
   project `.cursor/sandbox.json`) per the "Sandbox network allowlist" section in
-  [harness-cursor.md](harness-cursor.md). Do NOT keep retrying `full_network`
+  harness-cursor.md. Do NOT keep retrying `full_network`
   or punt to a manual/out-of-sandbox run.

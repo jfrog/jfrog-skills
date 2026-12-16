@@ -97,7 +97,7 @@ edits it by hand. Rules, noise band and scenarios:
 ## Plugin Eval scenarios
 
 `eval/scenarios/` holds scenarios that play a skill end to end on a harness
-(Claude Code, Cursor) against a Docker JPD, one `<id>.scenario.json` per
+(Claude Code, Cursor, Copilot CLI) against a Docker JPD, one `<id>.scenario.json` per
 scenario, in the Scenario SDK format from WEP's `plugin-eval/`. `owners.json`
 beside them names the owning team. `eval/jfrog-init.experiment.json` is the
 matrix. Checks match what `SKILL.md` and its references require, using key
@@ -112,6 +112,32 @@ cell count and an estimate (`--help` lists them). Every cell is a paid model
 run, so the script plays nothing without `--yes`. Local results stay in
 `eval/runs/` and never gate a PR.
 
+### Tags and profiles
+
+Every scenario has two `"tags"`: one says when it plays, the other what a
+failure means. The `"profiles"` in `eval/jfrog-init.experiment.json` pick
+scenarios by the first; the gates in `.github/scripts/plugin-eval-inputs.py`
+count them by the second.
+
+| Tag | Played by | Harnesses |
+|---|---|---|
+| `smoke` | `pr` (every PR push) and `full` | `pr`: Claude, Cursor. `full`: also Copilot CLI |
+| `full` | `full` only, by manual dispatch or locally (nothing runs on a schedule) | Claude, Cursor, Copilot CLI |
+
+| Tag | Gate | A failure means |
+|---|---|---|
+| `regression` | every scored cell must pass, blocking on Claude and Cursor, informative on Copilot | something that worked broke |
+| `capability` | pass rate reported (min 0.0), informative on every harness | a known weakness, with a fix pending |
+
+Tag a scenario `smoke` when a skill change should show its result on the PR.
+Tag it `full` when it is too slow or costly to play on every PR push.
+Tag it `regression` once it passes 5 of 5 local runs on Claude
+(`uv run eval/run_local.py --profile pr --harness claude --repetitions 5 --yes`,
+after `--check-only`; use `--profile full` for a `full` scenario, which `pr` does not play) and
+its CI run on every PR harness, and `capability` until then, saying in its
+`remarks` why it fails and what fix moves it.
+`--profile` takes `pr` or `full`, locally as in CI.
+
 In CI, the "Skill scenario eval (WEP)" check,
 `.github/workflows/skill-scenario-eval.yml`, plays the same scenarios through
 WEP's `wep-eval.yml` on pull requests from this repository that are not drafts
@@ -122,14 +148,18 @@ scenario plays again until all its cells pass; the comment keeps the other
 scenarios' last results. A scenario the PR has not played yet plays only when
 its inputs, or `.github/scripts/plugin-eval-inputs.py`, differ from the base
 branch. Dispatch plays all.
-PRs play Claude and Cursor (about 3 USD for the 8 cells); extra repetitions
-run only by manual dispatch. Each cell has a soft budget of 1 USD, the whole
-run a soft budget of 0.75 USD per cell, both checked before a turn or cell
-starts. The results land in one PR comment,
-updated in place. The run gates on a pass rate of 1.0 (every scored cell must
-pass; a cell a budget or turn cap stopped before it was scored is not counted)
-and a failed gate turns the check red, but the check is not required, so it
-never blocks the merge.
+PRs play the smoke scenarios on Claude and Cursor (at most 16 cells, the 8
+Claude ones about 0.20 USD each on Sonnet 5.5); the full profile (manual dispatch) plays smoke and
+full scenarios and also Copilot CLI (24 cells), whose gates are informative; extra repetitions run only by manual dispatch. Each cell has a
+soft budget of 1 USD, the whole run a soft budget of 0.75 USD per cell, both
+checked before a turn or cell starts. The results land in one PR comment,
+updated in place. It opens with the verdict, a grid of the regression and
+capability counts per harness, and one row per scenario with a column per
+harness that names the failed checks; the details are folded below. A
+regression scenario must pass every scored cell (a cell a budget or turn cap
+stopped before it was scored is not counted), and a failed regression gate on
+Claude or Cursor turns the check red, but the check is not required, so it never
+blocks the merge.
 `.github/scripts/plugin-eval-inputs.py` derives the CI definition from
 `eval/jfrog-init.experiment.json`, so edit only that file.
 
@@ -192,6 +222,58 @@ Sync never deletes anything.
 
 1. Remove the skill from the script's line in `dev/sync-scripts.txt`, or remove the whole line.
 2. Delete the leftover copies by hand.
+
+## Agent Guard versions
+
+Skills launch Agent Guard with an exact version, `@jfrog/agent-guard@<x.y.z>`,
+never a bare `@jfrog/agent-guard`. The versions live in one place,
+`dev/agent-guard-versions.json`:
+
+- `governance` — one-off commands (`--inspect`, `--login`, `--list-available`,
+  catalog listings, …) in every skill, for every plugin.
+- `mcpEnforcement` — the files in `mcpEnforcementFiles`: the Claude Code MCP
+  entry the skills write (`harness-claude.md`) and `/jfrog-migrate-mcps`.
+  Admins allow that exact command in Claude managed settings
+  (`allowedMcpServers` → `serverCommand`). MCP entries for the other harnesses
+  stay bare.
+
+To bump a version:
+
+1. Edit `dev/agent-guard-versions.json`.
+2. Run `make sync-agent-guard-versions`. It rewrites every
+   `@jfrog/agent-guard@<x.y.z>` under `skills/`.
+3. Commit.
+
+When to bump:
+
+- **`governance`** can be bumped any time. Keep it equal to the hooks'
+  `GOVERNANCE_AGENT_GUARD_VERSION` (jfrog-agent-hooks).
+- **`mcpEnforcement`** is bumped only together with the admins: managed
+  settings `serverCommand`, the docs and UI card, `ide-enforcement-config`, and
+  the hooks' `MCP_AGENT_GUARD_VERSION` (jfrog-agent-hooks) must all carry the
+  same version.
+- **When the two values differ:** `--login` (governance) writes
+  `~/.jfrog/jfrogmcp.conf.json`, which the MCP entry (mcpEnforcement) reads.
+  Check that Agent Guard's credentials format did not change between the two
+  versions (`git diff agent-guard/v<a> agent-guard/v<b> -- agent-guard/internal/credentials`
+  in the agent-guard repo).
+- A private registry (`JFROG_AGENT_GUARD_REPO`) must hold both versions.
+
+CI runs `node dev/sync-agent-guard-versions.mjs --validate` (through
+`make test-contracts`). It fails when:
+
+- a pinned version differs from `dev/agent-guard-versions.json`;
+- a version is not an exact `x.y.z`;
+- a skill launches Agent Guard with no version: an inline code span or a code
+  block with both `npx` and `@jfrog/agent-guard`, a JSON or TOML `args` list
+  with `"@jfrog/agent-guard"`, or any non-comment line in a `.mjs` or `.sh`
+  file that holds `@jfrog/agent-guard` with no version (a string, a template
+  literal or a full command). Prose that only names the package is not checked. The non-Claude
+  harness files (`skills/*/references/harness-*.md` other than
+  `harness-common.md` and `harness-claude.md`) may hold a bare entry.
+
+The stamp only rewrites a version that is already there, so write a new
+launch as `@jfrog/agent-guard@<any x.y.z>` and run the stamp.
 
 ## Make a skill report usage
 
@@ -340,6 +422,18 @@ Each entry has:
 
 - `name` — repo name under the `jfrog/` GitHub org (exact slug)
 - `dest_prefix` — prefix inside the plugin repo where `skills/` should land. Empty string means repo root.
+
+- `harness` — optional list of harness file suffixes (`claude`, `cursor`,
+  `vscode`, `codex`, `opencode`, `devin`, `kiro`, `junie`). With it, the sync
+  keeps `harness-common.md` plus `harness-<h>.md` for each listed harness and
+  drops every other `skills/*/references/harness-*.md` from that plugin's copy.
+  The sync fails if a kept file links to a dropped one. The public repo's Sync
+  Plugins applies the field from jfrog/jfrog-skills#75 on; until that is
+  merged, the field is ignored and every plugin gets the full `skills/`.
+  Without it, the plugin
+  gets the full `skills/`. Only `claude-plugin` sets it today (`["claude"]`, so
+  the Claude plugin ships no unpinned Agent Guard MCP entry); other plugins can
+  opt in later. Keep both `plugins.json` files (GHE and public) identical.
 
 Example: `{ "name": "cursor-plugin", "dest_prefix": "plugins/jfrog" }` copies this repo's `skills/` to `jfrog/cursor-plugin` at `plugins/jfrog/skills/`.
 

@@ -1,6 +1,6 @@
 ---
 name: jfrog-migrate-mcps
-description: Convert the MCPs in this agent harness's MCP config files that the JFrog AI Catalog approves so they run through JFrog Agent Guard, or undo the last migration with the restore argument. Supports Claude Code, Cursor and VS Code.
+description: Convert the MCPs in this agent harness's MCP config files, and with Claude Code those of installed plugins, that the JFrog AI Catalog approves so they run through JFrog Agent Guard, or undo the last migration with the restore argument. Supports Claude Code, Cursor and VS Code.
 disable-model-invocation: true
 compatibility: >-
   Requires Node.js 18 or newer, and network access to the JFrog platform and
@@ -36,7 +36,7 @@ SKILL.md.
 - NEVER decide which MCPs are approved, and never add, drop or change flags.
   Run each command exactly as written, with every value in double quotes.
 - Show each Agent Guard command's stdout to the developer **as is**.
-- Act on the exit code of each `npx … @jfrog/agent-guard` command: `0` ok;
+- Act on the exit code of each Agent Guard command: `0` ok;
   `1` error (show stderr as is and STOP); `3` Agent Guard is off (show its
   message and STOP); any other non-zero exit (e.g. `npx` failed before Agent
   Guard started) → show stderr as is and STOP. The scripts in Steps 1 and 2
@@ -114,17 +114,29 @@ retry when the reason is missing credentials or missing jf config.
 
 ## Step 3. Plan
 
+When `<CLIENT>` is `claude-code` (pins Agent Guard in the entries it writes):
+
 ```bash
-npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard --migrate-mcps plan --client "<CLIENT>" --workspace "<WORKSPACE>" --project "<JFROG_PROJECT_KEY>" --server "<SERVER_ID>"
+npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0 --migrate-mcps plan --client "<CLIENT>" --workspace "<WORKSPACE>" --project "<JFROG_PROJECT_KEY>" --server "<SERVER_ID>" --pin-version
+```
+
+When `<CLIENT>` is `cursor` or `vscode`:
+
+```bash
+npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0 --migrate-mcps plan --client "<CLIENT>" --workspace "<WORKSPACE>" --project "<JFROG_PROJECT_KEY>" --server "<SERVER_ID>"
 ```
 
 Show stdout as is. If it says `Nothing to migrate.`, STOP.
 
 ## Step 4. Ask
 
-Ask exactly one question, with exactly these choices (use `AskUserQuestion`
-or the harness's choice UI when it has one): **Yes** / **Yes + backup** /
-**No**.
+Ask exactly one question, with exactly these choices in this order (use
+`AskUserQuestion` or the harness's choice UI when it has one):
+**Yes + backup** (recommended) / **Yes** / **No**.
+
+If the plan lists rows marked `(plugin <name@marketplace>)`, the question says
+that it also changes the MCPs of those installed plugins, in their `.mcp.json`
+files.
 
 **No** → STOP.
 
@@ -133,17 +145,19 @@ or the harness's choice UI when it has one): **Yes** / **Yes + backup** /
 **Yes:**
 
 ```bash
-npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard --migrate-mcps apply --client "<CLIENT>" --workspace "<WORKSPACE>"
+npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0 --migrate-mcps apply --client "<CLIENT>" --workspace "<WORKSPACE>"
 ```
 
 **Yes + backup:**
 
 ```bash
-npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard --migrate-mcps apply --client "<CLIENT>" --workspace "<WORKSPACE>" --backup
+npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0 --migrate-mcps apply --client "<CLIENT>" --workspace "<WORKSPACE>" --backup
 ```
 
 Show stdout and stderr as is, and nothing else: stdout is the summary, and it
 ends with the restart reminder. Don't repeat the plan or add your own summary.
+If the plan had `(plugin ...)` rows, add one line: a plugin update brings back
+that plugin's original `.mcp.json`, so run `/jfrog-migrate-mcps` again after it.
 If apply exits 1 with `this plan is for another project, run the plan again`
 (another `/jfrog-migrate-mcps` run replaced the plan), show it as is and STOP: no
 file was changed.
@@ -156,7 +170,7 @@ Same rules and values as above.
 1. List what will be put back:
 
    ```bash
-   npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard --migrate-mcps restore --client "<CLIENT>" --workspace "<WORKSPACE>" --dry-run
+   npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0 --migrate-mcps restore --client "<CLIENT>" --workspace "<WORKSPACE>" --dry-run
    ```
 
    Show stdout as is. If it says `No backups found` or `Nothing to restore`,
@@ -178,13 +192,13 @@ Same rules and values as above.
 3. Restore:
 
    ```bash
-   npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard --migrate-mcps restore --client "<CLIENT>" --workspace "<WORKSPACE>"
+   npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0 --migrate-mcps restore --client "<CLIENT>" --workspace "<WORKSPACE>"
    ```
 
    or, when the developer chose files in step 2:
 
    ```bash
-   npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard --migrate-mcps restore --client "<CLIENT>" --workspace "<WORKSPACE>" --file "<FILE>" [--file "<FILE>" ...]
+   npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0 --migrate-mcps restore --client "<CLIENT>" --workspace "<WORKSPACE>" --file "<FILE>" [--file "<FILE>" ...]
    ```
 
    Show stdout and stderr as is.

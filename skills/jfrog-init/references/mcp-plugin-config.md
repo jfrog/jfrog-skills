@@ -118,7 +118,7 @@ plugin (there is no plugin-owned file for OpenCode to write to).
 personal config). The global file (item 3 below) is **always** loaded by
 OpenCode; `$OPENCODE_CONFIG` / `$OPENCODE_CONFIG_DIR` each add a second
 file merged on top of it — they do **not** replace it (see
-[harness-opencode.md](../../jfrog-mcp-management/references/harness-opencode.md)).
+harness-opencode.md in the jfrog-mcp-management skill).
 `$OPENCODE_CONFIG` is honored as the write target (the file must already
 exist on disk — start OpenCode once to initialize it):
 

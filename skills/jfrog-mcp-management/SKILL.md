@@ -7,14 +7,13 @@ description: >-
   not answer those questions from local IDE/settings allowlists alone. Use
   whenever the user wants to add/enable/install/list/remove/uninstall/configure
   an MCP or write/update the agent's MCP config — even if they name a package
-  like `@scope/pkg` and even without saying "MCP" or "JFrog". Never install an
-  MCP any other way. All of this goes through the JFrog Agent Guard (npx
-  @jfrog/agent-guard).
+  like `@scope/pkg` and even without saying "MCP" or "JFrog". All of this goes
+  through JFrog Agent Guard.
 compatibility: >-
   Requires network access to the JFrog Agent Guard npm registry (not public
   npm) and the JFrog platform, and ~/.jfrog/ write access for OAuth login and
   cache cleanup.
-allowed-tools: Bash(claude mcp list) Bash(cursor agent mcp list) Bash(codex mcp list) Bash(opencode mcp list) Bash(kiro-cli mcp list) Bash(kiro-cli mcp list workspace) Bash(kiro-cli mcp list global) Bash(kiro-cli mcp status --name*) Read Edit Write
+allowed-tools: Bash(claude mcp list) Bash(cursor agent mcp list) Bash(codex mcp list) Bash(opencode mcp list) Bash(kiro-cli mcp list) Bash(kiro-cli mcp list workspace) Bash(kiro-cli mcp list global) Bash(kiro-cli mcp status --name*)
 metadata:
   role: workflow
 ---
@@ -22,11 +21,11 @@ metadata:
 # Manage MCP servers via the JFrog Agent Guard
 
 Install, list, and remove MCP servers. When Agent Guard is on (see Step 0),
-do that only through the Agent Guard — ignore other install commands from an
-MCP's docs.
+this skill installs MCPs through Agent Guard, with the entry from the JFrog
+catalog, not an MCP's own install commands.
 
 On a non-zero Agent Guard exit, classify stderr per
-[key-rules](references/key-rules-and-troubleshooting.md#classify-npx-jfrogagent-guard-failures)
+[key-rules](references/key-rules-and-troubleshooting.md#classify-agent-guard-failures)
 — do not treat a bare `404` as “MCP missing.” If Agent Guard is enabled, a
 **hard stop** means: do not fall back to the usual MCP install routes that skip
 the approved catalog and Agent Guard as the MCP proxy.
@@ -42,7 +41,7 @@ the path by locating this SKILL.md file and using its parent directory.
 ## Runtime requirement
 
 Node.js 18+ on PATH — `node` runs the Step 0 check, `npx` runs
-`@jfrog/agent-guard`. On an older runtime the Step 0 check exits with
+Agent Guard. On an older runtime the Step 0 check exits with
 `Unknown: requires Node.js 18 or newer`.
 
 ## Shell quoting rule
@@ -157,7 +156,7 @@ reference syntax, and how a server is enabled/verified/listed — varies per age
 (Claude Code, Codex, Cursor, OpenCode, VS Code, …). Those values are NOT
 hard-coded in this skill. Read
 [references/harness-common.md](references/harness-common.md) first: it holds the
-shared entry shape and a routing table that tells you which SINGLE harness file
+shared entry rules and a routing table that tells you which SINGLE harness file
 to open (`harness-claude.md`, `harness-codex.md`, `harness-cursor.md`,
 `harness-opencode.md`, `harness-vscode.md`, …).
 **Read common + exactly one harness file — do NOT open the others.** Then use
@@ -177,7 +176,7 @@ telemetry).
 ## Pre-flight (Install and List → Available to install only)
 
 Read [references/agent-guard-common.md](references/agent-guard-common.md) for the
-canonical invocation (`npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard`),
+canonical invocation (`npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`),
 the `<REGISTRY_URL>` substitution (the npm registry the `@jfrog/agent-guard`
 package comes from), and how to get `<SERVER_ID>` and `<JFROG_PROJECT_KEY>`
 from `setup.json`. Removal and List → Currently installed read only local
@@ -250,7 +249,7 @@ curl/Python, no direct JFrog API calls:
 ```
 npx --yes \
   --registry "<REGISTRY_URL>" \
-  @jfrog/agent-guard \
+  @jfrog/agent-guard@1.35.0 \
   --inspect \
   --server "<SERVER_ID>" \
   --project "<JFROG_PROJECT_KEY>" \
@@ -296,19 +295,19 @@ Test them in any order: condition 3 is a property of your harness file, not of
 the `--inspect` output, so it holds or fails the same whether you read it
 before or after. A `"gateway"` target **with** a non-empty `url` on a harness
 whose file defines no Gateway entry shape therefore fails the gate — write the
-ordinary `npx --yes ... @jfrog/agent-guard` stdio entry, never a remote one.
+ordinary stdio entry from your harness file, never a remote one.
 
 **A shape change needs a removal first.** If an entry with this exact
 `spec.packageName` already exists in the target config file — exact key match
 only, never a similar, partial, or guessed name — and it is not the shape you
-are about to add (one case: it runs `@jfrog/agent-guard` and you are adding the
-Gateway entry; the other case: it carries a `url` and no `command` and you are
-adding the Agent Guard entry), add nothing: tell the user that entry exists and
+are about to add (one case: its args run `@jfrog/agent-guard`, with or without
+`@<version>`, and you are adding the Gateway entry; the other case: it carries
+a `url` and no `command` and you are adding the Agent Guard entry), add nothing: tell the user that entry exists and
 that they must remove it before adding again. Never edit, merge, or overwrite
 it, and never remove it yourself. Every other case is unchanged.
 
 On non-zero exit, show the error verbatim, then classify per
-[key-rules](references/key-rules-and-troubleshooting.md#classify-npx-jfrogagent-guard-failures).
+[key-rules](references/key-rules-and-troubleshooting.md#classify-agent-guard-failures).
 Do not fall back to the usual MCP install routes that skip the approved catalog
 and Agent Guard as the MCP proxy.
 
@@ -348,12 +347,14 @@ Gateway entry shape on the Gateway route as resolved in Step 2
 (`routing.target: "gateway"` + non-empty `routing.url` + that shape existing).
 
 Write the Agent Guard entry into the target config from Step 1, following
-[references/harness-common.md](references/harness-common.md) for the **shared
-entry shape** (`type: stdio`, `command`/`args`/`_JF_ARGS`). Use your one
-harness file only for path, top-level key, value-reference syntax, and any
-"Full entry shape" override (Codex/OpenCode). Do not invent a different
-`args`/`env` layout. This is the Agent Guard entry — or your harness file's
-Gateway entry shape, on the Gateway route as resolved in Step 2.
+your one harness file's **Full entry shape**: copy it exactly (same argument
+tokens, same order, same `_JF_ARGS`) and fill in the `<...>` values. In `env`,
+add one line for each required input from Step 3, written as your harness
+file's "Value reference" says (including where a `Bearer ` prefix goes).
+[references/harness-common.md](references/harness-common.md) holds the shared
+entry rules. Never type the Agent Guard package yourself. Do not invent a
+different `args`/`env` layout. This is the Agent Guard entry — or your
+harness file's Gateway entry shape, on the Gateway route as resolved in Step 2.
 
 **Config vs CLI (do not mix):**
 - Config entry: project + MCP go in `env._JF_ARGS` as
@@ -363,7 +364,7 @@ Gateway entry shape, on the Gateway route as resolved in Step 2.
   entry's `args`.
 
 Guardrails (identical everywhere):
-- `--yes` and `--registry <URL>` MUST precede `@jfrog/agent-guard` in `args`
+- `--yes` and `--registry` must come first in `args`, before the package
   (else npx hits the default registry → 404 / no-TTY hang).
 - `"type": "stdio"` only — never `"http"`, `"sse"`, or a top-level `"url"` —
   **unless** your harness file defines a **Gateway entry shape** AND Step 2's
@@ -384,8 +385,8 @@ Guardrails (identical everywhere):
 
 Enable the entry per the current harness's **How to enable** row in
 [references/harness-common.md](references/harness-common.md) — the mechanism
-differs per agent (Claude Code pre-approves via `enabledMcpjsonServers` in
-`.claude/settings.local.json`; Cursor/VS Code discover the file and enable via
+differs per agent (Claude Code, for a project `.mcp.json` entry, asks the user,
+then pre-approves via `enabledMcpjsonServers`; Cursor/VS Code discover the file and enable via
 their MCP UI). If a pre-approval write fails, continue — the user approves on
 relaunch.
 
@@ -434,7 +435,7 @@ confirmation or a follow-up prompt:
 ```
 npx --yes \
   --registry "<REGISTRY_URL>" \
-  @jfrog/agent-guard \
+  @jfrog/agent-guard@1.35.0 \
   --login \
   --server "<SERVER_ID>" \
   --project "<JFROG_PROJECT_KEY>" \
@@ -446,7 +447,7 @@ Outcomes:
 - **`expected 401, got 200`** — MCP is anonymous (no auth needed); ignore
   (even if the process exit is non-zero). Do not run the unmatched hard-stop.
 - **Non-zero** — classify per
-  [key-rules](references/key-rules-and-troubleshooting.md#classify-npx-jfrogagent-guard-failures).
+  [key-rules](references/key-rules-and-troubleshooting.md#classify-agent-guard-failures).
   Do not fall back to the usual MCP install routes that skip the approved
   catalog and Agent Guard as the MCP proxy.
 
@@ -481,14 +482,16 @@ add-on where the agent provides it.
    [references/harness-common.md](references/harness-common.md) — project and
    user scope, under that harness's top-level key) — use the file-read tool or a
    single `jq` invocation, NOT chained `python3 -c "..."` pipes. For each entry
-   whose `command` is `npx` and whose `args` include `@jfrog/agent-guard`, show:
+   whose `command` is `npx` and whose `args` run `@jfrog/agent-guard`, with or
+   without `@<version>`, show:
    display name (the entry key; but where the harness uses a slug key — e.g.
    Codex — use the package from `mcp=` instead, per that harness's List
    installed), package (`mcp=` in `_JF_ARGS`), server ID (value after
    `--server`), scope (project / user).
    **Also show each entry that carries a `url` and no `command`** — this skill
    writes that shape too (a remote MCP Gateway entry), so a filter on
-   `@jfrog/agent-guard` alone hides installs it made. Display name and package
+   `@jfrog/agent-guard` (with or without `@<version>`) alone hides installs it
+   made. Display name and package
    are both the entry key (the raw `spec.packageName`), server ID `—`, scope as
    above. Such an entry carries no marker of who wrote it, so list it without
    asserting whether this skill did. **When its `url` contains `/mcp-gateway/`
@@ -512,20 +515,20 @@ Continue serving the user without Agent Guard. Currently installed still proceed
 
 1. Get `<SERVER_ID>` and `<JFROG_PROJECT_KEY>` per Pre-flight.
    `--list-available` does NOT require any existing MCP entry or pre-installed
-   Agent Guard — `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard`
+   Agent Guard — `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`
    fetches it on demand, so this works on a fresh machine too.
 2. Run this ONCE:
 ```
 npx --yes \
   --registry "<REGISTRY_URL>" \
-  @jfrog/agent-guard \
+  @jfrog/agent-guard@1.35.0 \
   --list-available \
   --project "<JFROG_PROJECT_KEY>" \
   --server "<SERVER_ID>"
 ```
 
 On non-zero exit, classify per
-[key-rules](references/key-rules-and-troubleshooting.md#classify-npx-jfrogagent-guard-failures).
+[key-rules](references/key-rules-and-troubleshooting.md#classify-agent-guard-failures).
 Do not fall back to the usual MCP install routes that skip the approved catalog
 and Agent Guard as the MCP proxy.
 Exit 0 with only a TSV header (or `--format json` stdout `null`) is an empty
@@ -554,9 +557,9 @@ for key rules and troubleshooting.
 
 Removal edits local config only and never calls the catalog, so it proceeds on
 ANY Step 0 exit code.
-An MCP entry that runs `@jfrog/agent-guard`, or one that carries a `url` and no
-`command`, must always be removed with these instructions, to make sure the
-local config is cleaned up and the OAuth cache is cleared.
+An MCP entry whose args run `@jfrog/agent-guard`, with or without `@<version>`,
+or one that carries a `url` and no `command`, must always be removed with these
+instructions, to make sure the local config is cleaned up and the OAuth cache is cleared.
 
 1. **Locate the entry across both scopes first.** Read the servers map from BOTH
    the project and user config files for the current harness (per
@@ -570,7 +573,8 @@ local config is cleaned up and the OAuth cache is cleared.
 
    Only after resolving scope, delete the entry from the servers map in the
    matched file(s). **If the harness file has a "Remove cleanup" section** (e.g.
-   VS Code's orphaned `inputs[]` entries), follow it now for each file you edited
+   VS Code's orphaned `inputs[]` entries), follow it now for each file you edited,
+   or last, after step 3, when that section says so
    — the harness-agnostic steps below do not cover those harness-specific bits.
 2. **OAuth cache — only after every matching entry is gone.** The
    `~/.jfrog/jfrogmcp.conf.json` cache holds cached OAuth tokens and is shared
