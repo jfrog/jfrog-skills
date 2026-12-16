@@ -1,7 +1,7 @@
 # Harness: OpenAI Codex
 
 Codex-specific config for the `jfrog-mcp-management` skill. Read this together
-with [harness-common.md](harness-common.md) (shared entry shape and success
+with [harness-common.md](harness-common.md) (shared entry rules and success
 criterion). You reached this file because the harness is Codex (`CODEX_SANDBOX`
 / `CODEX_THREAD_ID` / `CODEX_CI`). This targets the Codex CLI / IDE extension,
 which all share the same `config.toml`.

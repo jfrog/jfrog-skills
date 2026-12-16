@@ -1,7 +1,7 @@
 # Harness: OpenCode
 
 OpenCode-specific config for the `jfrog-mcp-management` skill. Read this together
-with [harness-common.md](harness-common.md) (shared entry shape and success
+with [harness-common.md](harness-common.md) (shared entry rules and success
 criterion). You reached this file because the harness is OpenCode (`OPENCODE`,
 set in the environment at startup). This targets all OpenCode surfaces (TUI, CLI,
 Desktop, IDE, web) - they share one backend and the same `opencode.json`.

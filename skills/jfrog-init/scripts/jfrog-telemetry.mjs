@@ -2364,6 +2364,7 @@ const HOOKS_PLUGIN_MANIFESTS = [
   ".claude-plugin/plugin.json",
   ".cursor-plugin/plugin.json",
   ".codex-plugin/plugin.json",
+  ".devin-plugin/plugin.json",
 ];
 // This file runs from the hooks' copy (<plugin>/modules/core/).
 const IN_HOOKS_LAYOUT =

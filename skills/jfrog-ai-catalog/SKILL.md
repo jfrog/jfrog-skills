@@ -141,9 +141,9 @@ Pick the row matching the user's intent and read that reference file.
   user to confirm the project **key** specifically. Never assume
   `default`, never invent one.
 - **Agent Guard registry.** Catalog discovery and repo provisioning run through
-  `npx --yes @jfrog/agent-guard`. `<REGISTRY_URL>` is the npm registry that
-  provides the `@jfrog/agent-guard` package itself: use `JFROG_AGENT_GUARD_REPO`
-  if set, otherwise
+  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`.
+  `<REGISTRY_URL>` is the npm registry that provides the `@jfrog/agent-guard`
+  package itself: use `JFROG_AGENT_GUARD_REPO` if set, otherwise
   `https://releases.jfrog.io/artifactory/api/npm/coding-agents-npm/`. Always pass
   the same `<SERVER_ID>` to Agent Guard as `--server "<SERVER_ID>"` so it targets the same
   server as your `jf` calls.
@@ -159,13 +159,13 @@ flowchart TD
     B -->|No| C[Ask user to install jf CLI, then continue]
     B -->|Yes| D{Intent}
     C --> D
-    D -->|List all skills / versions| E[npx @jfrog/agent-guard --list-skills --allowed-only]
+    D -->|List all skills / versions| E[Agent Guard --list-skills --allowed-only]
     D -->|List policies for skills| M[Resolve project, run list-skill-policies.mjs]
     D -->|Install skill| F[Resolve slug + version, then jf skills install]
     D -->|Update skill| N[Resolve project, run jfrog-update-skill.mjs]
     D -->|List installed skills / remove| G[jf skills list / jfrog-remove-skill.mjs]
     D -->|Publish skill| H[Resolve/provision repo, validate bundle, jf skills publish]
-    D -->|List all plugins / versions| I[npx @jfrog/agent-guard --list-agent-plugins]
+    D -->|List all plugins / versions| I[Agent Guard --list-agent-plugins]
     D -->|Install / update plugin| J[Resolve slug + version, then jf agent plugins install/update]
     D -->|List installed plugins / remove| K[jf agent plugins list / rm -rf install dir]
     D -->|Publish plugin| L[Resolve/provision repo, validate bundle, jf agent plugins publish]

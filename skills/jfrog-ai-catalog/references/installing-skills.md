@@ -94,7 +94,7 @@ it, even when the skill lives in only one repo. Resolve both values from this
 one Agent Guard query:
 
 ```bash
-npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard \
+npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.35.0 \
   --list-skill-versions --project "<PROJECT>" --skill "<slug>" --allowed-only --server "<SERVER_ID>" [--cursor <C>] --format json
 # read versions[].version, versions[].locations[].repoKey, versions[].locations[].allowStatus, exhausted, cursor
 ```

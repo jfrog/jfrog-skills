@@ -239,9 +239,9 @@ No script — Node's own binary is the only thing that can answer
 "is Node installed", so there's nothing a script would check that
 these two commands don't already answer directly. Checked first
 because every other script in this walk — including every other
-detector — is a Node program. `npx` matters because the JFrog MCP
-server (`mcpServers.jfrog`, Step 5) is launched via `npx
-@jfrog/agent-guard` — no `npx` means the MCP entry can't start,
+detector — is a Node program. `npx` matters because Agent Guard, which
+the JFrog skills run for governed MCPs, skills and plugins, is launched
+with `npx` — no `npx` means those commands and MCP entries can't start,
 regardless of everything else.
 
 Read the output yourself, no JSON to parse:

@@ -124,7 +124,7 @@ function fetchPage({ slug, project, serverId }, cursor) {
   const cursorArgs = cursor ? ['--cursor', cursor] : [];
   const result = runNpx(
     [
-      '--yes', '--registry', registry, '@jfrog/agent-guard',
+      '--yes', '--registry', registry, '@jfrog/agent-guard@1.35.0',
       '--list-skill-versions', '--project', project, '--skill', slug, '--allowed-only',
       '--server', serverId, '--format', 'json', ...cursorArgs,
     ],

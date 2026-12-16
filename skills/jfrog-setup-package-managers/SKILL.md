@@ -117,8 +117,35 @@ session also needs `jf api` / advanced CLI.
 - **`jf setup` overwrites package-manager config** without backup — skip package managers whose binding
   already matches (Step 1, signal 2).
 - **Docker / Podman — prefix or stop.** `jf setup docker` writes creds only;
-  bare `docker pull <img>` hits Docker Hub. Complete setup, then pull via
-  `<host>/<repoKey>/<img>`.
+  a bare image ref hits Docker Hub. Complete setup, then use
+  `<host>/<repoKey>/<img>` in every image ref: `pull`/`run`/`create`, `FROM`
+  (`docker build`, `buildx`), compose `image:`, devcontainer. Public hosts too
+  (`ghcr.io/…`); private/internal hosts, `scratch` and earlier stage names
+  stay as-is. Say what you change in an existing file. Before
+  `jf setup docker|podman`, run `docker info` (or `podman info`) with a short
+  timeout: the login needs a running daemon. If it fails, stop and show the
+  command's error. Ask the user to start Docker (`podman machine start` for
+  Podman) when the daemon is down; for a socket permission error, say so
+  instead. Do not offer another repo key for that failure.
+- **Helm — prefix or stop.** Setup is login-only: `jf setup helm` runs
+  `helm registry login` and writes no repo config. First learn the repo's
+  package type: the session table's helm URL is `oci://<host>/<repoKey>` for
+  an OCI repo and `https://<host>/artifactory/<repoKey>/` for a classic one.
+  With no table row, run `jf api "/artifactory/api/repositories/<repoKey>"`
+  and read `packageType` (`helm` is classic, `helmoci` is OCI); reading the
+  type of the resolved key is not choosing a repo. Only when both are missing,
+  treat it as OCI. For OCI, rewrite `oci://<public-host>/…` to
+  `oci://<host>/<repoKey>/…` in every `oci://` ref and in `Chart.yaml`
+  `dependencies[].repository`. A classic `helm` repo serves `index.yaml`, not
+  OCI, and `jf setup helm` does not authenticate it: the user runs `helm repo
+  add <name> https://<host>/artifactory/<repoKey>/ --username <user>
+  --password-stdin` themselves, with their own Artifactory user and an access
+  token typed at the prompt. Show the command with placeholders; never read,
+  echo or store the secret. Tell the user Helm saves that credential in its
+  `repositories.yaml`. Then use `<name>/<chart>` and set each `Chart.yaml`
+  `dependencies[].repository` to that URL (or `@<name>`); do not write
+  `oci://` refs for it. Never `helm repo add` a public URL; private/internal
+  hosts stay as-is.
 - **Binding holds decisions, not credentials** — never write tokens into
   `.jfrog/local/package-resolution.json`.
 - **Check each value, then pass the printed value.** Load repo keys with
@@ -192,7 +219,7 @@ Combine four signals, in order; intersect with `jf setup --help` supported list:
    | `pom.xml` | `maven` |
    | `build.gradle`, `build.gradle.kts` | `gradle` (bind under type **`gradle`**) |
    | `go.mod` | `go` |
-   | `Dockerfile`, `compose.yaml`, `docker-compose.yml` | `docker` / `podman` |
+   | `Dockerfile`, `Containerfile`, `compose.yaml`, `compose.yml`, `docker-compose.yml`, `docker-compose.yaml`, `.devcontainer/devcontainer.json` | `docker` / `podman` |
    | `*.csproj`, `NuGet.Config` | `nuget` / `dotnet` |
    | `Chart.yaml` | `helm` |
 
