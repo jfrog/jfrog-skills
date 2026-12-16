@@ -3,6 +3,7 @@
     {
       "name": "claude-plugin",
       "dest_prefix": "",
+      "harness": ["claude"],
       "version_bumps": [
         { "file": ".claude-plugin/plugin.json", "path": "version" }
       ],

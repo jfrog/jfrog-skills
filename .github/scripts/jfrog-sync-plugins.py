@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,14 @@ SOURCE: str = "skills"                # directory under jfrog-skills we vendor i
 UPSTREAM_DIR: Path = Path("upstream")  # sibling checkout of jfrog-skills@version (set by the workflow)
 PLUGIN_DIR: Path = Path("plugin")      # sibling checkout of the target plugin repo (set by the workflow)
 USAGE: str = "usage: jfrog-sync-plugins.py matrix|copy"
+HARNESS_FILES: str = "*/references/harness-*.md"  # per-harness skill references, under skills/
+COMMON_HARNESS_FILE: str = "harness-common.md"     # shared by every harness, always kept
+HARNESS_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+# Inline links `](target)` and reference definitions `[id]: target`, with an
+# optional title or a target in <angle brackets>.
+MD_LINK = re.compile(
+    r"\]\(\s*(?:<([^>]*)>|([^)\s]+))|^\s*\[[^\]]+\]:\s*(?:<([^>]*)>|(\S+))", re.M
+)
 
 
 def fail(msg: str) -> None:
@@ -69,6 +78,18 @@ def load_json_list(env_name: str) -> list[dict]:
     return data if isinstance(data, list) else []
 
 
+def load_harness() -> list:
+    """HARNESS as a list; [] when unset or null. Any other non-list fails, so a
+    typo cannot turn the filter off."""
+    raw: str = os.environ.get("HARNESS", "").strip()
+    if raw in ("", "null"):
+        return []
+    data = json.loads(raw)
+    if not isinstance(data, list):
+        fail(f"HARNESS must be a JSON array, got {raw}")
+    return data
+
+
 def resolve_json_parent(data: dict, dotted_path: str) -> tuple[dict | list, str | int]:
     """Walk a dotted JSON path; return (parent, leaf_key) for the final field.
 
@@ -101,10 +122,15 @@ def copy_skills_folder() -> None:
                      Each entry points to a vendor-pin JSON file (e.g.
                      sync-skills-vendor.json) whose field is set to VERSION.
                      Needed for plugins whose CI re-vendors from the pin.
+      HARNESS        JSON array of harness names, e.g. ["claude"]. When
+                     non-empty, the copy keeps harness-common.md and
+                     harness-<name>.md for each name, and drops every other
+                     skills/*/references/harness-*.md (see filter_harness_files).
     """
     dest_prefix: str = os.environ.get("DEST_PREFIX", "").strip("/")
     bumps: list[dict] = load_json_list("VERSION_BUMPS")
     pins: list[dict] = load_json_list("PIN_UPDATES")
+    harnesses: list = load_harness()
     version: str = os.environ.get("VERSION", "").strip()
 
     src: Path = UPSTREAM_DIR / SOURCE
@@ -117,6 +143,9 @@ def copy_skills_folder() -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copytree(src, dest)
     print(f"Copied {src} -> {dest.relative_to(PLUGIN_DIR)}")
+
+    if harnesses:
+        filter_harness_files(dest, harnesses)
 
     if pins:
         if not version:
@@ -131,6 +160,46 @@ def copy_skills_folder() -> None:
         return
     for bump in bumps:
         bump_patch_version(PLUGIN_DIR / bump["file"], bump["path"])
+
+
+def filter_harness_files(skills_dir: Path, harnesses: list) -> None:
+    """Keep only the listed harnesses' reference files in a plugin's skills copy.
+
+    Some skills hold one reference file per agent harness, next to a shared
+    harness-common.md (e.g. skills/jfrog-mcp-management/references/). A plugin
+    that runs in one harness only needs that harness's file, so with HARNESS
+    set this keeps harness-common.md plus harness-<name>.md for each listed
+    name, in every skill, and deletes every other skills/*/references/harness-*.md.
+
+    Fails if a name is not a harness file suffix, if no skill has
+    harness-<name>.md, or if a kept .md file links to a deleted file.
+
+    Example: HARNESS=["claude"] keeps harness-common.md and harness-claude.md.
+    """
+    for name in harnesses:
+        if not isinstance(name, str) or not HARNESS_NAME.match(name) or name == "common":
+            fail(f"HARNESS: invalid harness name {name!r}")
+        if not list(skills_dir.glob(f"*/references/harness-{name}.md")):
+            fail(f"HARNESS: no skill has references/harness-{name}.md")
+
+    keep: set[str] = {COMMON_HARNESS_FILE, *(f"harness-{name}.md" for name in harnesses)}
+    dropped: set[Path] = set()
+    for path in sorted(skills_dir.glob(HARNESS_FILES)):
+        if path.name not in keep:
+            dropped.add(path.resolve())
+            path.unlink()
+            print(f"Dropped {path.relative_to(skills_dir.parent)} (harness {', '.join(harnesses)})")
+
+    dangling: list[str] = []
+    for md in sorted(skills_dir.rglob("*.md")):
+        for match in MD_LINK.finditer(md.read_text(encoding="utf-8")):
+            target: str = next(group for group in match.groups() if group).split("#", 1)[0]
+            if not target or re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+                continue  # same-file anchor or URL
+            if (md.parent / target).resolve() in dropped:
+                dangling.append(f"{md.relative_to(skills_dir.parent)} -> {target}")
+    if dangling:
+        fail("kept files link to dropped harness files: " + "; ".join(dangling))
 
 
 def has_changes(repo_dir: Path) -> bool:
