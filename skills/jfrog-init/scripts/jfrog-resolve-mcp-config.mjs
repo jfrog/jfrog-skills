@@ -10,8 +10,12 @@
 //   Cursor:     ~/.cursor/plugins/cache/cursor-public/jfrog/<sha>/mcp.json
 //                 (multiple <sha> dirs may exist; the most-recently-modified
 //                  one is picked — that's the active version.)
-//   VS Code:    ~/.vscode/agent-plugins/github.com/jfrog/vscode-plugin/plugin/.mcp.json
+//   VS Code:    Local harness: ~/.vscode/agent-plugins/github.com/jfrog/vscode-plugin/plugin/.mcp.json
 //                 (stable path; no sha in the path.)
+//               Copilot harness: $COPILOT_HOME/installed-plugins/<marketplace>/<plugin>/.mcp.json
+//                 (or _direct/<source-id>/; COPILOT_HOME defaults to ~/.copilot; the
+//                  file is recognised by holding a jfrog server.) Both are looked
+//                  up; the most-recently-modified wins.
 //   Claude:     ~/.claude/plugins/cache/<marketplace>/jfrog/<version>/.mcp.json
 //                 (glob across any marketplace + version; most-recently-
 //                  modified wins.)
@@ -93,7 +97,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSy
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { HARNESS_SIGNALS } from "./jfrog-telemetry.mjs";
-import { isMainModule } from "./lib/jf.mjs";
+import { isMainModule, jfrogMcpEntry } from "./lib/jf.mjs";
 
 const VALID_HARNESSES = new Set(["claude", "cursor", "vscode", "codex", "opencode", "kiro", "kiro-cli", "devin", "junie"]);
 
@@ -325,15 +329,80 @@ function resolveCursorPath() {
   return { path: match };
 }
 
+function mtimeOrNull(file) {
+  try {
+    return statSync(file).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+
+// The Copilot harness (VS Code's default since 1.143; the GitHub Copilot SDK,
+// same engine as the Copilot CLI) keeps installed plugins under
+// $COPILOT_HOME/installed-plugins (COPILOT_HOME replaces ~/.copilot):
+// <marketplace>/<plugin>/ for a marketplace install, _direct/<source-id>/ for
+// a direct one. The marketplace, plugin and source-id names are not ours to
+// fix, so a candidate is recognised by its content — a .mcp.json that holds a
+// jfrog server — never by its path.
+function copilotInstalledPluginsDir() {
+  return join(process.env.COPILOT_HOME || join(homedir(), ".copilot"), "installed-plugins");
+}
+
+function listDirectories(dir) {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(dir, entry.name));
+  } catch {
+    return [];
+  }
+}
+
+function hasJfrogMcpEntry(file) {
+  try {
+    return jfrogMcpEntry(JSON.parse(readFileSync(file, "utf8"))) !== null;
+  } catch {
+    return false;
+  }
+}
+
+// Every .mcp.json under installed-plugins/<group>/<plugin>/ (or its plugin/
+// subfolder, for a direct install of the repository) that holds a jfrog server.
+function copilotHarnessMcpFiles() {
+  const found = [];
+  for (const group of listDirectories(copilotInstalledPluginsDir())) {
+    for (const pluginDir of listDirectories(group)) {
+      for (const candidate of [join(pluginDir, ".mcp.json"), join(pluginDir, "plugin", ".mcp.json")]) {
+        if (mtimeOrNull(candidate) !== null && hasJfrogMcpEntry(candidate)) found.push(candidate);
+      }
+    }
+  }
+  return found;
+}
+
+// Two harnesses, two homes. The Local harness copies a plugin installed from
+// source to ~/.vscode/agent-plugins/...; the Copilot harness installs under
+// installed-plugins/ (above). A machine can hold both (the Local harness is
+// removed in Feb 2027), and nothing in the environment says which one this
+// session runs, so the most recently written file wins: it is the live install.
+// A legacy file without a jfrog server competes only when no Copilot install
+// exists, so a newer empty legacy file cannot outrank a valid Copilot one.
 function resolveVscodePath() {
-  const p = join(homedir(), ".vscode", "agent-plugins", "github.com", "jfrog", "vscode-plugin", "plugin", ".mcp.json");
-  if (!existsSync(p)) {
+  const legacy = join(homedir(), ".vscode", "agent-plugins", "github.com", "jfrog", "vscode-plugin", "plugin", ".mcp.json");
+  const copilotFiles = copilotHarnessMcpFiles();
+  const legacyCompetes = copilotFiles.length === 0 || hasJfrogMcpEntry(legacy);
+  const candidates = [...(legacyCompetes ? [legacy] : []), ...copilotFiles]
+    .map((file) => ({ file, mtime: mtimeOrNull(file) }))
+    .filter((candidate) => candidate.mtime !== null);
+  if (candidates.length === 0) {
     return {
-      error: `JFrog VS Code plugin's .mcp.json not found at ${p}\n       install the JFrog plugin in VS Code to make it available.`,
+      error:
+        `JFrog VS Code plugin's .mcp.json not found at ${legacy}\n` +
+        `       or under ${join(copilotInstalledPluginsDir(), "<marketplace>", "<plugin>")}\n` +
+        "       install the JFrog plugin in VS Code to make it available.",
       code: 2,
     };
   }
-  return { path: p };
+  candidates.sort((a, b) => b.mtime - a.mtime);
+  return { path: candidates[0].file };
 }
 
 function resolveCodexPath() {

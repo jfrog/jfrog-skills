@@ -38,7 +38,8 @@ this is just the map:
   Governance server and project; Step 5's placeholder
   substitution and OpenCode-only `mcp.jfrog` write (both unattended, no
   `AskUserQuestion` — see `references/script-invocation.md`); and Step 7's
-  headers-helper install and Claude Code config writes (same, see `references/marketplace-setup.md`).
+  headers-helper install, Claude Code config writes and one global git
+  config entry for the JPD's origin (same, see `references/marketplace-setup.md`).
 
 These unattended writes — Step 5's placeholder fill and its `url` rewrite
 when the stored host differs from the connected one, and Step 7's — are
@@ -106,7 +107,8 @@ Non-Claude harnesses need both.
   Governance server and project, Step 5's
   placeholder substitution (plus OpenCode `mcp.jfrog` write, and the
   kiro-cli `~/.kiro/settings/mcp.json` / Junie `~/.junie/mcp/mcp.json`
-  merge), and Step 7's headers-helper install and Claude Code config writes.
+  merge), and Step 7's headers-helper install, Claude Code config writes
+  and global git config entry.
 - **Never surface the checklist.** Run silently — no step narration, no
   raw JSON/exit codes, no branch-reasoning said out loud. See
   `references/invoking-and-output-rules.md`'s "Customer-facing output" section.
@@ -120,8 +122,8 @@ Non-Claude harnesses need both.
   "Summary / Changes" status text.
 - **Never store, log, or print an access token** — credentials stay
   inside `jf`'s own process or in-memory for one `fetch` call. Step 7
-  stores none: Claude Code's marketplace config names a helper that asks
-  `jf` at request time — see
+  stores none: Claude Code's marketplace config and git's credential
+  helper entry name a helper that asks `jf` at request time — see
   [Step 7](#step-7-claude-agent-plugin-marketplace-registered) and
   [Non-goals](#non-goals-out-of-scope-for-this-skill).
 - **This skill is the exception to, not a consumer of, the base
@@ -475,10 +477,14 @@ acting on the exit code** — required behavior, not optional
 background.
 
 - **Exit 0** → success. The last stdout line is
-  `Successfully added marketplace: <marketplace-name>` — extract
-  `<marketplace-name>` for the Final Summary's trailing line.
+  `Successfully added marketplace: <marketplace-name>`, and the line
+  before it `Added git credential helper for: <jpd-origin>` — extract
+  `<marketplace-name>` and `<jpd-origin>` for the Final Summary's
+  trailing lines.
 - **Exit 1 or 3** → non-blocking failure. Nothing beyond the Final
-  Summary's ⚠️ line, and never volunteer which cause it was.
+  Summary's ⚠️ line, and never volunteer which cause it was. One
+  exception: when stdout has `Git credential helper left for: <jpd-origin>`,
+  extract `<jpd-origin>` for the red line's undo sentence.
 
 ## Final summary
 

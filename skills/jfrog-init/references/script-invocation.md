@@ -128,7 +128,8 @@ and the purely diagnostic `node
   Governance server and project to `~/.jfrog/setup.json` — see Step 4
   in `SKILL.md`)
 - `jfrog-add-claude-marketplace.mjs` (Step 7 — installs the headers helper
-  under `~/.jfrog/skills` and calls `claude plugin marketplace update`, mutating Claude Code's own
+  under `~/.jfrog/skills`, names it git's credential helper for the JPD's
+  origin in the global git config, and calls `claude plugin marketplace update`, mutating Claude Code's own
   marketplace config — see `marketplace-setup.md`). **Unlike the other
   entries in this list, this one has no prior `AskUserQuestion` consent
   step** — the harness's own approval prompt is the only gate before it
@@ -154,8 +155,8 @@ distinct reason: they're the five scripts in this directory that mutate
 something outside their own process (a downloaded binary made executable
 and run, the plugin's `mcp.json`, the user's own OpenCode config — the
 first mutation targeting a personal file rather than a plugin-owned one
-— the AI Governance settings, and the headers helper plus Claude Code's own
-marketplace config, respectively) rather than just reading state and
+— the AI Governance settings, and the headers helper plus the global git
+config and Claude Code's own marketplace config, respectively) rather than just reading state and
 emitting JSON.
 A prior version of this grant covered every `*.mjs` in `scripts/`
 indiscriminately — PR review on this same branch pointed out that

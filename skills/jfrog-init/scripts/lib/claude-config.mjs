@@ -65,6 +65,12 @@ function restore(files) {
 }
 
 export const MARKETPLACE_PATH = "/ml/core/api/v1/ai-registry/agent-plugins/custom/marketplace/claude-marketplace.json";
+// The same marketplace from the JPD's aisec service, which
+// jfrog-add-claude-marketplace.mjs asks first.
+export const AISEC_MARKETPLACE_PATH = "/aisec/api/v1/registry/agent-plugins/custom/marketplace/claude-marketplace.json";
+
+// A JFrog marketplace URL, whichever of the two an earlier run saved.
+const isJfrogMarketplace = (url) => [MARKETPLACE_PATH, AISEC_MARKETPLACE_PATH].some((path) => url.pathname.endsWith(path));
 
 // Only a JFrog marketplace URL entry may be replaced (on this or another JPD, so
 // a re-run against a new server re-points it), never another source that
@@ -73,7 +79,7 @@ function sameMarketplace(existing, source) {
   if (existing === undefined) return true;
   try {
     const was = new URL(existing.source.url);
-    return existing.source.source === "url" && was.pathname.endsWith(MARKETPLACE_PATH);
+    return existing.source.source === "url" && isJfrogMarketplace(was);
   } catch {
     return false;
   }
@@ -93,7 +99,7 @@ function scrubToken(entry, declared) {
   } catch {
     return;
   }
-  if (!url.pathname.endsWith(MARKETPLACE_PATH)) return;
+  if (!isJfrogMarketplace(url)) return;
   if (url.username || url.password) {
     url.username = "";
     url.password = "";

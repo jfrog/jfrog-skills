@@ -7,11 +7,19 @@
 #
 # Usage:
 #   bash merge-workspace-binding.sh \
-#     --package-manager <pm> --repo <repoKey> [--workspace-root <dir>]
+#     --package-manager <pm> --repo <repoKey> [--workspace-root <dir>] \
+#     [--if-current <repoKey> | --if-absent]
+#
+# --if-current <key>: write only when repositories.<type> still holds that key.
+# --if-absent: write only when repositories.<type> has no entry.
+# Both are checked under the lock. A caller that read the binding before
+# asking nothing (Poetry install in progress) passes what it read, so a
+# rebind made since then is never overwritten.
 #
 # Exit codes:
 #   0 — Merged; stdout one-line confirmation
 #   1 — Usage, missing jq, unknown PM, unsafe repo, I/O, or invalid existing JSON
+#   3 — --if-current / --if-absent did not match; file unchanged; stderr names the current key
 #
 # On invalid/corrupt existing JSON the file is left untouched (fail closed).
 # The merge (validate → read → write → replace) is serialized per workspace
@@ -25,7 +33,7 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'USAGE'
-Usage: bash merge-workspace-binding.sh --package-manager <pm> --repo <repoKey> [--workspace-root <dir>]
+Usage: bash merge-workspace-binding.sh --package-manager <pm> --repo <repoKey> [--workspace-root <dir>] [--if-current <repoKey> | --if-absent]
 
 Merge repositories.<package-type>=<repoKey> into
 <workspace-root>/.jfrog/local/package-resolution.json (default workspace-root: cwd).
@@ -35,6 +43,8 @@ USAGE
 PACKAGE_MANAGER=""
 REPO_KEY=""
 WORKSPACE_ROOT=""
+IF_CURRENT=""
+IF_ABSENT=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -52,6 +62,16 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || { usage; exit 1; }
       WORKSPACE_ROOT="$2"
       shift 2
+      ;;
+    --if-current)
+      [[ $# -ge 2 ]] || { usage; exit 1; }
+      [[ -n "$2" ]] || { echo "ERROR: --if-current needs a repo key" >&2; usage; exit 1; }
+      IF_CURRENT="$2"
+      shift 2
+      ;;
+    --if-absent)
+      IF_ABSENT=1
+      shift
       ;;
     -h|--help)
       usage
@@ -102,6 +122,16 @@ PKG_TYPE="$(package_type_for_pm "$PACKAGE_MANAGER")" || {
 # Same charset as APR hooks isSafeRepoKey
 if [[ ! "$REPO_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
   echo "ERROR: unsafe repo key: $REPO_KEY (allowed: A-Za-z0-9._-)" >&2
+  exit 1
+fi
+
+if [[ -n "$IF_CURRENT" ]] && ((IF_ABSENT)); then
+  echo "ERROR: --if-current and --if-absent are mutually exclusive" >&2
+  usage
+  exit 1
+fi
+if [[ -n "$IF_CURRENT" && ! "$IF_CURRENT" =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "ERROR: unsafe --if-current key: $IF_CURRENT (allowed: A-Za-z0-9._-)" >&2
   exit 1
 fi
 
@@ -316,6 +346,36 @@ if [[ -e "$TARGET" ]]; then
     echo "ERROR: invalid workspace binding: repositories must be an object: $TARGET" >&2
     exit 1
   fi
+fi
+
+# Compare-and-swap, under the lock: the key the caller read must still be there.
+if [[ -n "$IF_CURRENT" ]] || ((IF_ABSENT)); then
+  if ((IF_ABSENT)); then
+    EXPECTED="no entry"
+  else
+    EXPECTED="$IF_CURRENT"
+  fi
+  CURRENT="no entry"
+  MATCH="$( ((IF_ABSENT)) && echo true || echo false)"
+  if [[ -e "$TARGET" ]]; then
+    if ! CURRENT="$(jq -r --arg type "$PKG_TYPE" '
+      .repositories[$type] | if . == null then "no entry" else tojson end
+    ' "$TARGET")" || ! MATCH="$(jq -r --arg type "$PKG_TYPE" --arg exp "$IF_CURRENT" \
+      --argjson absent "$( ((IF_ABSENT)) && echo true || echo false)" '
+      .repositories[$type] as $c
+      | if $absent then $c == null else $c == $exp end
+    ' "$TARGET")"; then
+      echo "ERROR: failed to read workspace binding: $TARGET" >&2
+      exit 1
+    fi
+  fi
+  if [[ "$MATCH" != "true" ]]; then
+    echo "CONFLICT: repositories.$PKG_TYPE is $CURRENT, expected $EXPECTED; not written: $TARGET" >&2
+    exit 3
+  fi
+fi
+
+if [[ -e "$TARGET" ]]; then
   if ! jq -n \
     --slurpfile cur "$TARGET" \
     --arg type "$PKG_TYPE" \

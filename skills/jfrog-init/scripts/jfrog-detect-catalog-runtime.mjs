@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // AI Catalog readiness check for the current user + JPD, against
+// <JPD>/aisec/api/v1/registry/projects?pageSize=1 first, then (on its 404
+// or 307: aisec does not serve it on this JPD; or, in the authenticated
+// part, a redirect it does not follow, such as one to another origin, or a
+// 2xx that is not the catalog) against
 // <JPD>/ml/core/api/v1/mcp-registry/ml-projects?pageSize=1 — this skill
 // does NOT read a separate JFROG_PLATFORM_URL / JFROG_URL env var; the
-// source of truth is what `jf` itself is configured with. A 404 there is
-// retried once behind <JPD>/bridge-client, where self-hosted JPDs serve
-// the same API (see BRIDGE_CLIENT_PREFIX below).
+// source of truth is what `jf` itself is configured with. A 404 at the
+// /ml/core path is retried once behind <JPD>/bridge-client, where
+// self-hosted JPDs serve the same API (see BRIDGE_CLIENT_PREFIX below).
 //
 // Two sub-checks, both must pass (mirrors jfrog-detect-server-ping.mjs's
 // reachability/credentials split):
@@ -54,8 +58,17 @@ import { resolveServerOrEmit } from "./jfrog-resolve-jf-server.mjs";
 
 const CATALOG_PATH = "/ml/core/api/v1/mcp-registry/ml-projects?pageSize=1";
 // Self-hosted JPDs serve the same API behind `/bridge-client`. Tried ONLY
-// after the root path 404s, so SaaS still costs one request per part.
+// after the root path 404s, so it adds no request where the root answers.
 const BRIDGE_CLIENT_PREFIX = "/bridge-client";
+// The same projects list from the JPD's aisec service, asked first by both
+// parts. Its 404 or 307 means aisec does not serve it on this JPD and sends
+// the part on to CATALOG_PATH, as does, in Part B, any 3xx left after
+// same-origin redirects are followed, or a 2xx that is not the catalog; any
+// other answer is the part's answer.
+const AISEC_CATALOG_PATH = "/aisec/api/v1/registry/projects?pageSize=1";
+const aisecMissing = (code) => code === "404" || code === "307";
+// The API the not_entitled message asks the admin to grant read access to.
+const readApi = (path) => (path === AISEC_CATALOG_PATH ? "/aisec/api/v1/registry" : "/ml/core/api/v1/mcp-registry");
 
 // The anonymous codes that let Part A proceed to Part B. Shared by the Part A
 // gate and its `/bridge-client` fallback so the two can't drift.
@@ -64,6 +77,10 @@ const partAReachable = (code) => /^[23]/.test(code) || ["401", "403", "405", "40
 // A 2xx alone isn't proof this is the AI Catalog — a captive portal or
 // misrouted network can answer 200 too. Require the expected shape.
 const looksLikeCatalog = (body) => Boolean(body) && typeof body === "object" && Array.isArray(body.projectKeys);
+
+// A 404, a 3xx (its 307, or a redirect to another origin), or a 2xx that isn't the catalog.
+const aisecNotServing = (code, body) =>
+  code === "404" || /^3/.test(code) || (/^2/.test(code) && !looksLikeCatalog(body));
 
 // Shared by both Part A (anonymous) and Part B (authenticated) below — each
 // probe can independently come back "000" (connection failed) or "404"
@@ -108,26 +125,34 @@ export async function detectCatalogRuntime(serverIdArg) {
     emit({ check: "catalog", status: "red", detail: `no url found in jf config for server-id=${serverId}` });
     return 1;
   }
-  // Which prefix this JPD serves the catalog under: "" for SaaS,
-  // `/bridge-client` for self-hosted. Part A resolves it when it can; Part B
-  // otherwise, since a JPD answering 401 anonymously at the root passes Part
-  // A without revealing that the authenticated call 404s there.
-  let prefix = "";
-  let endpoint = `${url}${CATALOG_PATH}`;
+  // Which path this JPD serves the catalog under: aisec's, or CATALOG_PATH
+  // at the root (SaaS) or behind `/bridge-client` (self-hosted). Part A
+  // resolves it when it can; Part B otherwise, since a JPD answering 401
+  // anonymously passes Part A without revealing that the authenticated call
+  // 404s there.
+  let path = AISEC_CATALOG_PATH;
+  let endpoint = `${url}${path}`;
 
   // ---------- Part A: anonymous reachability ----------
+  // anonymousFetch never follows a redirect, so an aisec 307 arrives as one.
   let anonCode = await anonymousFetchStatus(endpoint);
 
-  // Adopt the fallback only when it evidences a deployed catalog. Anything
-  // else (a proxy's 400/501, a 5xx, a failed connection) leaves the root 404
-  // verdict — and its non-blocking exit 1 — exactly as it was.
-  if (anonCode === "404") {
-    const bridgeEndpoint = `${url}${BRIDGE_CLIENT_PREFIX}${CATALOG_PATH}`;
-    const bridgeCode = await anonymousFetchStatus(bridgeEndpoint);
-    if (partAReachable(bridgeCode)) {
-      prefix = BRIDGE_CLIENT_PREFIX;
-      endpoint = bridgeEndpoint;
-      anonCode = bridgeCode;
+  if (aisecMissing(anonCode)) {
+    path = CATALOG_PATH;
+    endpoint = `${url}${path}`;
+    anonCode = await anonymousFetchStatus(endpoint);
+
+    // Adopt the fallback only when it evidences a deployed catalog. Anything
+    // else (a proxy's 400/501, a 5xx, a failed connection) leaves the root 404
+    // verdict — and its non-blocking exit 1 — exactly as it was.
+    if (anonCode === "404") {
+      const bridgeEndpoint = `${url}${BRIDGE_CLIENT_PREFIX}${CATALOG_PATH}`;
+      const bridgeCode = await anonymousFetchStatus(bridgeEndpoint);
+      if (partAReachable(bridgeCode)) {
+        path = BRIDGE_CLIENT_PREFIX + CATALOG_PATH;
+        endpoint = bridgeEndpoint;
+        anonCode = bridgeCode;
+      }
     }
   }
 
@@ -157,9 +182,20 @@ export async function detectCatalogRuntime(serverIdArg) {
     return 1;
   }
 
-  const authed = await authedFetch(creds, `${prefix}${CATALOG_PATH}`);
-  let body = authed.body;
-  let httpCode = authed.code === 0 ? "000" : String(authed.code);
+  const fetchCatalog = async (catalogPath, options) => {
+    const res = await authedFetch(creds, catalogPath, options);
+    return { body: res.body, httpCode: res.code === 0 ? "000" : String(res.code) };
+  };
+  // An aisec 307 must arrive as one, so this call stops at it; any other
+  // same-origin redirect (an http->https 301, say) is followed as before.
+  let { body, httpCode } = await fetchCatalog(path, { stopAt307: path === AISEC_CATALOG_PATH });
+
+  // aisec doesn't serve the catalog here: Part B starts over at CATALOG_PATH.
+  if (path === AISEC_CATALOG_PATH && aisecNotServing(httpCode, body)) {
+    path = CATALOG_PATH;
+    endpoint = `${url}${path}`;
+    ({ body, httpCode } = await fetchCatalog(path));
+  }
 
   // Part A passed at the root (e.g. an anonymous 401) but the authenticated
   // call 404s there — the same self-hosted layout, one part later. Adopted
@@ -168,7 +204,7 @@ export async function detectCatalogRuntime(serverIdArg) {
   // must NOT win, or a fine set of credentials gets reported as rejected.
   // Adopting leaves only the green and not_entitled branches reachable, and
   // neither reports `endpoint`, so it stays the root path it was built from.
-  if (httpCode === "404" && !prefix) {
+  if (httpCode === "404" && path === CATALOG_PATH) {
     const retry = await authedFetch(creds, `${BRIDGE_CLIENT_PREFIX}${CATALOG_PATH}`);
     const retryCode = retry.code === 0 ? "000" : String(retry.code);
     if ((/^2/.test(retryCode) && looksLikeCatalog(retry.body)) || retryCode === "403") {
@@ -203,7 +239,7 @@ export async function detectCatalogRuntime(serverIdArg) {
     emit({
       check: "catalog",
       status: "not_entitled",
-      detail: `catalog reachable but your user is not entitled to read the AI Catalog (HTTP ${httpCode}). Contact your JFrog admin and ask them to grant read access to /ml/core/api/v1/mcp-registry (typically the "AI Catalog Read" / "Application Admin" role on this JPD). This does not block the rest of your JFrog setup.`,
+      detail: `catalog reachable but your user is not entitled to read the AI Catalog (HTTP ${httpCode}). Contact your JFrog admin and ask them to grant read access to ${readApi(path)} (typically the "AI Catalog Read" / "Application Admin" role on this JPD). This does not block the rest of your JFrog setup.`,
     });
     return 4;
   }

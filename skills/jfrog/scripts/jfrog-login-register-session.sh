@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # jfrog-login-register-session.sh — Verify a JFrog server and start a web login session
 #
-# Pings the server, generates a session UUID, and registers it with
-# the Access API for browser-based authentication (bootstrap HTTP via
+# Generates a session UUID (uuidgen, then /proc/sys/kernel/random/uuid,
+# node or python3 — the first that works), pings the server, and registers the
+# session with the Access API for browser-based authentication (bootstrap HTTP via
 # `jf api --url`).
 #
 # Usage:
@@ -57,10 +58,16 @@ if ! jf api --help >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! command -v uuidgen &>/dev/null; then
-  echo "ERROR: uuidgen is not installed" >&2
+# shellcheck source=lib/session-uuid.sh
+. "$SCRIPT_DIR/lib/session-uuid.sh"
+
+# Generate the session UUID before any request, so a machine with no UUID
+# source fails here as a prerequisite instead of after a successful ping.
+# generate_session_uuid prints its own error.
+if ! SESSION_UUID="$(generate_session_uuid)"; then
   exit 1
 fi
+VERIFY_CODE=${SESSION_UUID: -4}
 
 TMPERR="$(mktemp)"
 trap 'rm -f "$TMPERR"' EXIT
@@ -73,10 +80,6 @@ if ! jf api --url "$JFROG_PLATFORM_URL" /artifactory/api/system/ping >/dev/null 
   echo "ERROR: Server not reachable at ${JFROG_PLATFORM_URL} (HTTP ${PING_CODE})" >&2
   exit 2
 fi
-
-# Generate session UUID
-SESSION_UUID=$(uuidgen | tr '[:upper:]' '[:lower:]')
-VERIFY_CODE=${SESSION_UUID: -4}
 
 # Register the session with the Access API
 : >"$TMPERR"

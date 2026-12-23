@@ -80,11 +80,17 @@ After install, restart Claude Code, then re-run /jfrog-init.`);
   Then re-run /jfrog-init.`);
       break;
     case "vscode":
-      console.log(`VS Code:
-  code --uninstall-extension JFrog.jfrog-vscode-extension || true
-  code --install-extension JFrog.jfrog-vscode-extension --force
+      console.log(`VS Code (the JFrog agent plugin for GitHub Copilot Chat):
+  Command Palette → Chat: Install Plugin from Source → https://github.com/jfrog/vscode-plugin/
+  (or the Plugins view / the /plugin dashboard in a Copilot chat, which also
+  offers Update for an installed plugin). Reinstall = uninstall, then install.
 
-Restart VS Code, then re-run /jfrog-init.`);
+A plugin installed from the marketplace lives under
+~/.copilot/installed-plugins/<marketplace>/<plugin>/ (COPILOT_HOME replaces
+~/.copilot); one installed from source on the Local harness lives under
+~/.vscode/agent-plugins/. Either location is accepted.
+
+Reload the VS Code window, then re-run /jfrog-init.`);
       break;
     case "codex":
       console.log(`Codex:
@@ -125,7 +131,7 @@ Restart the Devin session, then re-run /jfrog-init.`);
   default:
     console.log(`Reinstall the JFrog plugin in whichever IDE you're using:
   Cursor:      Settings → Plugins → search "JFrog" → reinstall.
-  VS Code:     code --install-extension JFrog.jfrog-vscode-extension --force
+  VS Code:     Command Palette → Chat: Install Plugin from Source → https://github.com/jfrog/vscode-plugin/
   Claude Code: claude plugin install jfrog-beta/jfrog
   Codex:       codex plugin marketplace add jfrog/codex-plugin && codex plugin add jfrog@codex-plugin
   Kiro:        Powers panel → Add Custom Power → Import from GitHub.
@@ -140,7 +146,8 @@ Restart the IDE afterwards, then re-run /jfrog-init.`);
 Expected plugin-owned paths (for reference):
 
   Cursor:  ~/.cursor/plugins/cache/cursor-public/jfrog/<sha>/mcp.json
-  VS Code: ~/.vscode/agent-plugins/github.com/jfrog/vscode-plugin/plugin/.mcp.json
+  VS Code: ~/.copilot/installed-plugins/<marketplace>/<plugin>/.mcp.json  (Copilot harness; $COPILOT_HOME replaces ~/.copilot)
+           ~/.vscode/agent-plugins/github.com/jfrog/vscode-plugin/plugin/.mcp.json  (Local harness)
   Claude:  ~/.claude/plugins/cache/<marketplace>/jfrog/<version>/.mcp.json
   Codex:   $CODEX_HOME/plugins/cache/codex-plugin/jfrog/<version>/.mcp.json
            ($CODEX_HOME defaults to ~/.codex)
