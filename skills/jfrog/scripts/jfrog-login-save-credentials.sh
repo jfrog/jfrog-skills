@@ -72,6 +72,64 @@ done
 JFROG_HOST=$(echo "$JFROG_PLATFORM_URL" | \
   sed 's|^[a-z]*://||' | sed 's|\.jfrog\.io.*||' | sed 's|[./]|-|g')
 
+# The collision guard below runs in Node. Without Node, run the same check
+# here with jq, before the one-time token is fetched: compare the existing
+# entry's URL with this one, normalized as jfrog-check-server-collision.mjs
+# does (no trailing /, /artifactory or /ui; https:// when no scheme). No entry,
+# an entry without a URL, or the same server goes on, so a same-server refresh
+# still works; a different server stops with the Node path's exit 4.
+# Unlike the Node path, an unreadable list stops too (exit 1): with no servers
+# jf prints `[]`, so a failed read is never a first login.
+# `jf config show --format` needs jf 2.104.0, while this skill supports jf from
+# 2.100.0. On an older jf the check cannot run, so warn and go on as master
+# did; an unknown version is treated as new enough.
+JF_TOO_OLD_FOR_GUARD=0
+if ! command -v node &>/dev/null; then
+  JF_VERSION_LINE=$(jf --version 2>/dev/null || true)
+  JF_GUARD_VERSION_RE='([0-9]+)\.([0-9]+)\.[0-9]+'
+  if [[ "$JF_VERSION_LINE" =~ $JF_GUARD_VERSION_RE ]]; then
+    jf_major=$((10#${BASH_REMATCH[1]})) jf_minor=$((10#${BASH_REMATCH[2]}))
+    if ((jf_major < 2 || (jf_major == 2 && jf_minor < 104))); then
+      JF_TOO_OLD_FOR_GUARD=1
+    fi
+  fi
+fi
+if ! command -v node &>/dev/null && ((JF_TOO_OLD_FOR_GUARD)); then
+  echo "WARNING: without Node.js and with ${JF_VERSION_LINE} (older than 2.104.0), the server-ID collision check is skipped." >&2
+elif ! command -v node &>/dev/null; then
+  SERVERS_JSON=$(jf config show --format=json 2>/dev/null) || SERVERS_JSON=""
+  # Every answer starts with "ok:", followed by the other server's URL or by
+  # nothing. A failed read gives jq no input and so no "ok:"; that check works
+  # on jq 1.6 too, where -e still exits 0 on empty input.
+  GUARD=$(jq -r --arg id "$JFROG_HOST" --arg url "$JFROG_PLATFORM_URL" '
+      def norm: sub("/+$"; "")
+        | until((endswith("/artifactory") or endswith("/ui")) | not;
+            if endswith("/artifactory") then .[:-12] else .[:-3] end)
+        | if test("^https?://") then . else "https://" + . end;
+      def entry_url:
+        if (.url | type) == "string" and .url != "" then .url
+        elif (.artifactoryUrl | type) == "string" and .artifactoryUrl != "" then .artifactoryUrl
+        else "" end;
+      if type != "array" then error("not a list") else
+        ([.[] | select(type == "object" and .serverId == $id)] | first) as $e
+        | "ok:" + (if $e == null then "" else ($e | entry_url) as $u
+          | if $u == "" or ($u | norm) == ($url | norm) then "" else ($u | norm) end
+          end)
+      end' <<<"$SERVERS_JSON" 2>/dev/null) || GUARD=""
+  if [[ "$GUARD" != ok:* ]]; then
+    echo "ERROR: could not read the jf server list ('jf config show --format=json' failed; ${JF_VERSION_LINE:-unknown jf version})." >&2
+    echo "Without Node.js this script cannot otherwise check whether '${JFROG_HOST}' is safe to replace." >&2
+    echo "Nothing was changed and the login token was not used. Fix the jf config, or install Node.js 18+, then rerun." >&2
+    exit 1
+  fi
+  EXISTING_URL="${GUARD#ok:}"
+  if [[ -n "$EXISTING_URL" ]]; then
+    echo "ERROR: jf server '${JFROG_HOST}' already points at ${EXISTING_URL} — refusing to overwrite it." >&2
+    echo "Nothing was changed and the login token was not used." >&2
+    exit 4
+  fi
+fi
+
 # Retrieve the one-time token (stdout = JSON body; stderr = jf status lines)
 # The body carries the access token: keep it in a private (0700) mktemp dir
 # with owner-only files, never at a predictable path in a shared /tmp.

@@ -45,15 +45,25 @@ Skip the Node.js setup step — implementation detail, not user-facing.
 
 5. **Step 7 gets a fourth checklist line, but only when it ran** —
    nothing appears when it was skipped:
-   - **Success** — `✅ JFrog Marketplace`, plus this trailing sentence
+   - **Success** — `✅ JFrog Marketplace`, plus these trailing sentences
      after the checklist block, in this exact wording:
 
      > Added the JFrog marketplace `<marketplace-name>` to Claude Code.
      > Browse available plugins with `/plugins`, or install directly with
      > `claude plugin install <plugin>@<marketplace-name>`
+     >
+     > So git can download its plugins, your global git config now asks
+     > `jf` for `<jpd-origin>`'s credentials. To undo:
+     > `git config --global --unset-all credential.<jpd-origin>.helper`
 
    - **Red** — `⚠️ JFrog Marketplace — not registered`, and no trailing
-     sentence.
+     sentence, except when the output has a line
+     `Git credential helper left for: <jpd-origin>`. Then add, in this
+     exact wording:
+
+     > Your global git config still asks `jf` for `<jpd-origin>`'s
+     > credentials. To undo:
+     > `git config --global --unset-all credential.<jpd-origin>.helper`
 
 6. **When the AI Governance server is not the jf CLI default server**,
    add this sentence after the checklist block (after Step 7's

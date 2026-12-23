@@ -1,10 +1,15 @@
 # Step 6 — AI Catalog reachable & entitled: mechanics and branches
 
 Two sub-checks against
-`<JPD>/ml/core/api/v1/mcp-registry/ml-projects?pageSize=1` (where
-`<JPD>` is the URL stored in `jf config` for the AI Governance server —
-this skill never uses a separate `JFROG_PLATFORM_URL` env var), both
-must pass. This step is **purely about AI Catalog access** — no
+`<JPD>/aisec/api/v1/registry/projects?pageSize=1` (where `<JPD>` is
+the URL stored in `jf config` for the AI Governance server — this skill
+never uses a separate `JFROG_PLATFORM_URL` env var), both must pass.
+When aisec doesn't serve the catalog there (a `404` or `307`, or for
+the signed-in check also another `3xx` or a `2xx` without
+`projectKeys`), the check runs against
+`<JPD>/ml/core/api/v1/mcp-registry/ml-projects?pageSize=1` instead,
+then behind `<JPD>/bridge-client` on a `404`. Any other aisec answer
+is the check's answer. This step is **purely about AI Catalog access** — no
 runtime checks (Node lives in Step 1; `uv` / `docker` are per-MCP
 concerns, not this skill's).
 
@@ -49,8 +54,9 @@ which is a genuine setup problem (Exit 3).
 - **Exit 4 (not entitled)** → catalog is reachable but the authed probe
   returned `403`. **Non-blocking** — proceed to the Final Summary, with
   the same line as Exit 1 (`catalogReason:
-  "not_entitled"`). The detector's `detail` names the specific endpoint
-  path (`/ml/core/api/v1/mcp-registry`) and the role the admin needs to
+  "not_entitled"`). The detector's `detail` names the API it was
+  refused (`/aisec/api/v1/registry`, or `/ml/core/api/v1/mcp-registry`
+  on a JPD without aisec) and the role the admin needs to
   grant (typically "AI Catalog Read" or "Application Admin"), so the
   user can forward an actionable request rather than a shrug.
 

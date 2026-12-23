@@ -29,7 +29,7 @@
 //
 // Set JF_AGENT_GUARD_DEBUG=true for verbose tracing on stderr.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { accessSync, constants as fsConstants } from "node:fs";
 import { homedir } from "node:os";
 import { join, delimiter } from "node:path";
@@ -55,8 +55,11 @@ function skillsProductUserAgent() {
 
 const SETTINGS_PATH =
   "/ml/core/api/v1/administration/account-settings/mcp_gateway_plugin_enabled";
+// The same setting from the JPD's aisec service, asked first. Only an answer
+// showing aisec does not serve it on this JPD moves on to SETTINGS_PATH.
+const AISEC_SETTINGS_PATH = "/aisec/api/v1/enforcement/settings";
 // Self-hosted JPDs serve the same API behind `/bridge-client`. Tried ONLY
-// after the root path 404s, so SaaS still costs exactly one request.
+// after the root path 404s, so it adds no request where the root answers.
 const BRIDGE_CLIENT_PREFIX = "/bridge-client";
 // Matches the other `jf api` wrappers in this repo (slow JPD + TLS through
 // a corporate proxy). Tests may override via JF_AGENT_GUARD_TIMEOUT_MS.
@@ -71,6 +74,8 @@ const REQUEST_TIMEOUT_MS = (() => {
 const CONFIG_READ_TIMEOUT_MS = Math.max(REQUEST_TIMEOUT_MS, 10_000);
 const JF_WRAPPER_SLACK_MS = 1000;
 const HINT_MAX_CHARS = 160;
+// As authedFetch in jfrog-init: enough for a proxy chain, and ends a loop.
+const MAX_REDIRECTS = 5;
 const JF_CREDENTIAL_ENV = [
   "JFROG_URL",
   "JF_URL",
@@ -237,7 +242,25 @@ const JF_PATH_REFUSED =
 const JF_ARG_REFUSED =
   "refusing shell-unsafe jf: an argument has a character cmd.exe would act on. Install jf.exe, or use a value without it.";
 
-function runJf(args, { timeoutMs, extraEnv, unsetEnv = [], stdio } = {}) {
+// execFileSync, or with `withStderr` the same spawn returning stdout and
+// stderr: `jf api` prints the HTTP status on stderr, even on a 0 exit.
+function execJf(file, args, options, withStderr) {
+  if (!withStderr) return execFileSync(file, args, options);
+  const { error, ...result } = spawnSync(file, args, options);
+  if (error) throw Object.assign(error, result);
+  if (result.status !== 0) {
+    throw Object.assign(
+      new Error(`jf exited with status ${result.status}`),
+      result,
+    );
+  }
+  return { stdout: result.stdout, stderr: result.stderr };
+}
+
+function runJf(
+  args,
+  { timeoutMs, extraEnv, unsetEnv = [], stdio, withStderr = false } = {},
+) {
   const childEnv = { ...process.env };
   for (const name of unsetEnv) delete childEnv[name];
   Object.assign(childEnv, extraEnv);
@@ -248,7 +271,7 @@ function runJf(args, { timeoutMs, extraEnv, unsetEnv = [], stdio } = {}) {
     env: childEnv,
   };
   if (process.platform !== "win32") {
-    return execFileSync(resolvePosixJfPath() || "jf", args, options);
+    return execJf(resolvePosixJfPath() || "jf", args, options, withStderr);
   }
   const jf = commandInvocation(
     "jf",
@@ -273,7 +296,12 @@ function runJf(args, { timeoutMs, extraEnv, unsetEnv = [], stdio } = {}) {
     throw err;
   }
   // spawnOptions.env is childEnv plus what a .cmd shim needs.
-  return execFileSync(jf.command, jf.args, { ...options, ...jf.spawnOptions });
+  return execJf(
+    jf.command,
+    jf.args,
+    { ...options, ...jf.spawnOptions },
+    withStderr,
+  );
 }
 
 function stripUrlUserinfo(baseUrl) {
@@ -322,7 +350,7 @@ function jsonFromJfStdout(stdout) {
     .filter((line) => !line.includes("[Info]") && !line.includes("[Warn]"))
     .join("\n")
     .trim();
-  return cleaned ? JSON.parse(cleaned) : null;
+  return cleaned ? JSON.parse(cleaned) : undefined;
 }
 
 // `jf api` writes `[Info] Http Status: NNN` (and on non-2xx, `[Warn] ...
@@ -365,8 +393,9 @@ function runJfApi(args, extraEnv, unsetEnv) {
   try {
     // jf's own --timeout is in seconds; keep the Node wrapper slightly
     // longer so a slow JPD surfaces as jf's timeout, not a SIGTERM.
-    const stdout = runJf(["api", ...args], {
+    const { stdout, stderr } = runJf(["api", ...args], {
       timeoutMs: REQUEST_TIMEOUT_MS + JF_WRAPPER_SLACK_MS,
+      withStderr: true,
       extraEnv: {
         ...extraEnv,
         // Avoid a second proxy-sensitive wait after the settings response.
@@ -375,39 +404,85 @@ function runJfApi(args, extraEnv, unsetEnv) {
       },
       unsetEnv,
     });
-    return { ok: true, stdout, stderr: "" };
+    return { ok: true, stdout, stderr, status: parseHttpStatus(stderr) };
   } catch (error) {
     return jfFailure(error);
   }
 }
 
-async function fetchGatewayPluginEnabled(url, creds) {
+const isRedirect = (res) => res.status >= 300 && res.status < 400;
+
+// Where a redirect the gate follows itself leads, or null when it is not
+// followed: a 307, which the caller reads, or a move to another host or port,
+// or from https to http, since each request carries the credentials.
+function followableRedirect(response, current) {
+  if (!isRedirect(response) || response.status === 307) return null;
+  const location = response.headers.get("location");
+  if (!location) return null;
+  let next;
+  try {
+    next = new URL(location, current);
+  } catch {
+    return null;
+  }
+  const sameServer =
+    next.hostname === current.hostname && next.port === current.port;
+  const safeScheme =
+    next.protocol === current.protocol || next.protocol === "https:";
+  return sameServer && safeScheme ? next : null;
+}
+
+async function fetchGatewayPluginEnabled(url, creds, { stopAt307 }) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const authorization = creds.token
     ? `Bearer ${creds.token}`
     : `Basic ${Buffer.from(`${creds.user}:${creds.password}`).toString("base64")}`;
   try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers: {
-        Accept: "application/json",
-        Authorization: authorization,
-        "User-Agent": skillsProductUserAgent(),
-      },
-      signal: controller.signal,
-    });
+    const request = (target) =>
+      fetch(target, {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Authorization: authorization,
+          "User-Agent": skillsProductUserAgent(),
+        },
+        redirect: stopAt307 ? "manual" : "follow",
+        signal: controller.signal,
+      });
+    let response = await request(url);
+    // A caller reading a 307 itself needs it as it came, at any hop, so its
+    // other redirects are followed here.
+    let current = new URL(url);
+    for (let hop = 0; stopAt307 && hop < MAX_REDIRECTS; hop++) {
+      const next = followableRedirect(response, current);
+      if (!next) break;
+      current = next;
+      response = await request(current.href);
+    }
     if (!response.ok) {
       debug(`Settings request returned HTTP ${response.status}.`);
       return {
         ok: false,
         notFound: response.status === 404,
+        // A 307, or a redirect not followed above (to a login page on another
+        // host, say): not aisec's own answer.
+        redirected: isRedirect(response),
         reason: `settings endpoint returned HTTP ${response.status}`,
       };
     }
     const data = await response.json();
     return gatewaySettingFromBody(data);
   } catch (error) {
+    // A body that isn't JSON is an answer, not a failed connection.
+    if (error instanceof SyntaxError) {
+      debug(`Settings response is not JSON: ${error.message}`);
+      return {
+        ok: false,
+        unrecognized: true,
+        reason: "settings endpoint returned an invalid gateway-plugin setting",
+      };
+    }
     const reason =
       error?.name === "AbortError"
         ? "timeout"
@@ -427,13 +502,16 @@ function gatewaySettingFromBody(data) {
   //   - `{ settings: { mcpGatewayPluginEnabled: <bool|{value}> } }` (wrapped);
   //   - the same at the top level, un-wrapped;
   //   - `{ value: <bool> }` (bare wrapper, key implied by the URL);
-  //   - a bare boolean `true` / `false`.
+  //   - a bare boolean `true` / `false`;
+  //   - `{ "mcp-gateway-plugin-enabled": <bool> }`, from the aisec service.
   // Casing: the path segment is snake_case while JFrog JSON bodies are
-  // typically camelCase — accept either.
+  // typically camelCase — accept either, and aisec's kebab-case.
   const unwrap = (v) => (v !== null && typeof v === "object" ? v?.value : v);
   const container = data?.settings ?? data;
   const named =
-    container?.mcpGatewayPluginEnabled ?? container?.mcp_gateway_plugin_enabled;
+    container?.mcpGatewayPluginEnabled ??
+    container?.mcp_gateway_plugin_enabled ??
+    container?.["mcp-gateway-plugin-enabled"];
   // `named` first (explicit key), then the bare wrapper / bare boolean forms.
   const value =
     typeof data === "boolean"
@@ -456,12 +534,33 @@ function gatewaySettingFromBody(data) {
   };
 }
 
-/** Drops the internal `notFound` marker from a fetchSetting() result. */
-function strip({ notFound: _notFound, ...result }) {
+/** Drops the internal markers from a fetchSetting() result. */
+function strip({
+  notFound: _notFound,
+  redirected: _redirected,
+  unrecognized: _unrecognized,
+  ...result
+}) {
   return result;
 }
 
 async function isGatewayPluginEnabled(creds) {
+  // aisec first. A 404 or 307 moves on to SETTINGS_PATH, unchanged, and so
+  // does a redirect the direct request does not follow (to another host, say)
+  // or a 2xx that isn't JSON: `jf api` follows a 307, to a login page or an
+  // empty 200. Any other aisec answer is final, a setting it can't read too.
+  const aisecResult = await fetchSetting(AISEC_SETTINGS_PATH, creds, {
+    stopAt307: true,
+  });
+  if (
+    !aisecResult.notFound &&
+    !aisecResult.redirected &&
+    !aisecResult.unrecognized
+  ) {
+    return strip(aisecResult);
+  }
+  debug(`${AISEC_SETTINGS_PATH} is not served here; asking ${SETTINGS_PATH}.`);
+
   const rootResult = await fetchSetting(SETTINGS_PATH, creds);
   if (!rootResult.notFound) return strip(rootResult);
 
@@ -483,9 +582,13 @@ async function isGatewayPluginEnabled(creds) {
 }
 
 // One attempt against `settingsPath` — over `jf api`, or a direct request when
-// jf is too old for `jf api`. `notFound` marks the 404 that
-// triggers the `/bridge-client` retry; callers strip it before returning.
-async function fetchSetting(settingsPath, creds) {
+// jf is too old for `jf api`. `notFound` marks the 404 that triggers the
+// `/bridge-client` retry; `redirected` (a 307, or a redirect not followed) and
+// `unrecognized` (a 2xx that isn't JSON) join it in moving on from
+// aisec. Callers strip them before returning. `stopAt307` marks the aisec
+// call: the direct request then reads a 307, and over `jf api` a 3xx that jf
+// did not follow (one with no Location) is not taken as the setting.
+async function fetchSetting(settingsPath, creds, { stopAt307 = false } = {}) {
   // Status mapping: HTTP 200 + value:false → exit 2; 401/403 / other
   // non-2xx → exit 1; unreachable → exit 1. `jf api` prints
   // "Http Status: NNN" on stderr and the body on stdout.
@@ -520,7 +623,7 @@ async function fetchSetting(settingsPath, creds) {
     );
   if (call.missing || unsupported) {
     debug("jf unusable for 'jf api'; falling back to fetch().");
-    return fetchGatewayPluginEnabled(settingsUrl, creds);
+    return fetchGatewayPluginEnabled(settingsUrl, creds, { stopAt307 });
   }
   if (call.timedOut) {
     try {
@@ -544,6 +647,7 @@ async function fetchSetting(settingsPath, creds) {
       return {
         ok: false,
         notFound: call.status === 404,
+        redirected: call.status === 307,
         reason: `settings endpoint returned HTTP ${call.status}`,
       };
     }
@@ -560,6 +664,17 @@ async function fetchSetting(settingsPath, creds) {
     };
   }
 
+  // jf exits 0 on a redirect it did not follow (a 307 with no Location) and
+  // prints that answer's body, which is not aisec's setting.
+  if (stopAt307 && call.status >= 300 && call.status < 400) {
+    debug(`Settings request returned HTTP ${call.status}.`);
+    return {
+      ok: false,
+      redirected: true,
+      reason: `settings endpoint returned HTTP ${call.status}`,
+    };
+  }
+
   let data;
   try {
     data = jsonFromJfStdout(call.stdout);
@@ -567,12 +682,14 @@ async function fetchSetting(settingsPath, creds) {
     debug(`Could not parse settings JSON: ${error?.message}`);
     return {
       ok: false,
+      unrecognized: true,
       reason: "settings endpoint returned an invalid gateway-plugin setting",
     };
   }
-  if (data === null) {
+  if (data === undefined) {
     return {
       ok: false,
+      unrecognized: true,
       reason: "settings endpoint returned an invalid gateway-plugin setting",
     };
   }

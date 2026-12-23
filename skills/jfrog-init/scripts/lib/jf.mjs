@@ -297,7 +297,10 @@ const MAX_SAME_ORIGIN_REDIRECTS = 5;
 // detector that hits a JPD REST endpoint. Body is parsed as JSON when
 // possible (null if the response isn't JSON or has no body); code 0
 // means the request itself failed (connection error, timeout, etc).
-export async function authedFetch(creds, path) {
+// `stopAt307: true` returns a 307 as it came, for a caller that reads it
+// itself; every other same-origin 3xx is still followed (a 301 to a 307 stops
+// at the 307).
+export async function authedFetch(creds, path, { stopAt307 = false } = {}) {
   try {
     const headers = {
       Accept: "application/json",
@@ -317,11 +320,19 @@ export async function authedFetch(creds, path) {
       // still the same server answering — see the follow-up loop.
       redirect: "manual",
     });
-    for (let hop = 0; hop < MAX_SAME_ORIGIN_REDIRECTS && res.status >= 300 && res.status < 400; hop++) {
+    for (let hop = 0; hop < MAX_SAME_ORIGIN_REDIRECTS; hop++) {
+      if (res.status < 300 || res.status >= 400) break;
+      if (stopAt307 && res.status === 307) break;
       const location = res.headers.get("location");
       if (!location) break;
       const current = new URL(url);
-      const target = new URL(location, url);
+      let target;
+      try {
+        target = new URL(location, url);
+      } catch {
+        // An invalid Location is not followed: the 3xx is returned as it came.
+        break;
+      }
       // URL.origin includes the scheme, so a plain same-origin check would
       // treat a same-host http->https upgrade as cross-origin and refuse to
       // follow it — exactly the case this loop exists for. The check must

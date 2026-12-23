@@ -73,11 +73,21 @@ Do not continue to the next package manager after a failure.
   substitute `pip` for the uv candidate (pip still binds from its own file).
 - `pyproject.toml`:
   1. `[tool.uv]` → `uv`
-  2. `[tool.poetry]` → `poetry` **only** on explicit user ask; otherwise **not
-     applicable** (do not fall through to `pip`)
-  3. Bare PEP 621 with **neither** uv signal and **no** `uv.lock` → `pip`
-- Prefer `npm` / `pnpm` for Node; `yarn.lock` alone → `npm`. Do not proactively
-  run `jf setup yarn` / `jf setup poetry` (APR zero-touch omits both).
+  2. Poetry project (`[tool.poetry]`, `poetry.lock`, or `[build-system]`
+     requiring `poetry-core`) → `poetry` (do not fall through to `pip`)
+  3. Bare PEP 621 with **neither** uv signal nor Poetry signal and **no**
+     `uv.lock` → `pip`
+- `poetry`: `jf setup poetry --server-id "$SID" --repo "$REPO"` stores
+  credentials under `http-basic.<repo-key>` and the upload URL under
+  `repositories.<repo-key>`; neither routes installs. Run the read-only
+  preflight in [`poetry-source.md`](poetry-source.md) **before** it, then
+  `poetry source add --priority=primary "$REPO" <pypi-simple-url>` (SKILL.md
+  Step 3.7), which edits `pyproject.toml`, and merge the binding only after
+  that. Skip when `poetry` is not on `PATH`.
+- Prefer `npm` / `pnpm` for Node. `yarn.lock` → `npm`, plus `yarn` only for a
+  Yarn Classic project (see SKILL.md Step 1); never `jf setup yarn` for Berry.
+  APR zero-touch omits poetry; this skill binds Poetry itself, for a Poetry
+  project.
 
 ### Binary gate / types
 

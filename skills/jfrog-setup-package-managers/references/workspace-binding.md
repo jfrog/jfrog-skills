@@ -45,9 +45,9 @@ Aligned with Agent Package Resolution (`PACKAGE_TYPES` / eager families).
 | `jf setup` package manager | `repositories` key |
 |---|---|
 | `npm`, `pnpm` | `npm` |
-| `yarn` | `npm` (CLI may still accept `jf setup yarn`; APR zero-touch does **not** auto-setup yarn — only bind on explicit user request) |
+| `yarn` | `npm` (Yarn Classic only — APR zero-touch runs `jf setup yarn` for Classic projects; never for Yarn Berry, which routes per command) |
 | `pip`, `pipenv`, `uv`, `twine` | `pypi` |
-| `poetry` | `pypi` (CLI may accept it; APR zero-touch does **not** auto-setup poetry — bind only on explicit user request) |
+| `poetry` | `pypi` (APR zero-touch does **not** auto-setup poetry; for a Poetry project the setup skill runs `jf setup poetry`, then `poetry source add --priority=primary` in `pyproject.toml`, and records the binding only after both succeed — the binding alone does not route installs) |
 | `maven` | `maven` |
 | `gradle` | `gradle` |
 | `go` | `go` |
@@ -75,7 +75,7 @@ to-bind set, map it to a package type and compare
 | Case | Action |
 |---|---|
 | Missing type in `repositories` | Check the repo key, run `jf setup`, and merge in Step 6. |
-| Same repo key | **Skip** `jf setup` — the hook already applies it. For a 401/403 from JFrog, re-run `jf setup` with this same repo key. |
+| Same repo key | **Skip** `jf setup` — the hook already applies it. Exception: for a Poetry project, always keep `poetry` as a candidate: the binding alone does not route it, and the server and URL are only known in Step 3, where the item 7 preflight decides whether the existing source is already correct (SKILL.md Step 1.2); the hook does not apply Poetry. For a 401/403 from JFrog, re-run `jf setup` with this same repo key. |
 | Different repo key | Show diff and confirm via AskQuestion before overwriting. |
 | Value fails `^[A-Za-z0-9._-]+$` | Not the current binding. Do not diff it or pass it through. Stop and ask for a replacement key. Other types in the file stay usable. |
 
@@ -92,7 +92,8 @@ JSON):
 bash <skill_path>/scripts/merge-workspace-binding.sh \
   --package-manager <package-manager> \
   --repo "$REPO" \
-  [--workspace-root <workspace-root>]
+  [--workspace-root <workspace-root>] \
+  [--if-current <key> | --if-absent]
 ```
 
 `$REPO` is the key `check-repo-key.sh` printed in this same shell. Do not
@@ -108,6 +109,7 @@ The script:
 5. Writes `{ "repositories": { ... } }` only (drops other top-level keys), 2-space indent, atomic replace via `mktemp` + `mv`.
 6. Serializes concurrent merges with a workspace **directory** lock (`package-resolution.lock.d`; symlink-safe; reclaim when owner PID is dead on this host or the owner hostname differs; owner-less lock dirs are **not** reclaimed — `mkdir` is the mutex; reclaimers take an exclusive side-gate so a late reclaim cannot delete a newly acquired lock).
 7. On corrupt/invalid existing JSON → exit 1 and **leaves the file untouched**.
+8. With `--if-current <key>`, writes only when `repositories[<pkgType>]` still holds that key; with `--if-absent`, only when it has no entry. Checked under the lock; otherwise exit 3, file unchanged, stderr names the current value.
 8. Requires `jq`; if missing → exit 1.
 
 ### 3. Never write

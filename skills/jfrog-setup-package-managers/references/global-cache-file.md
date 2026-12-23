@@ -64,8 +64,8 @@ only `repositories`. The map key **is** the `serverId`.
 Package type keys used in the file are `npm`, `pypi`, `maven`, `gradle`, `go`,
 `docker`, `helm`, `nuget`. Note `pypi` (not `pip`) — same convention the
 JFrog API uses. The package-manager names accepted by `jf setup` (`pip`, `uv`,
-`pnpm`, `podman`, `dotnet`, `pipenv`, `twine`, and optionally `yarn` / `poetry`
-when the user asks) collapse onto these package-type keys — **`gradle` maps to
+`pnpm`, `podman`, `dotnet`, `pipenv`, `twine`, `yarn` for Yarn Classic, and
+`poetry` for a Poetry project) collapse onto these package-type keys — **`gradle` maps to
 `gradle`**, not `maven`.
 
 

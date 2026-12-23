@@ -137,4 +137,4 @@ token is visible to other local users in process listings.
   cleanup; non-zero exit after token consumed → restart step 1.
 - Server ID from hostname: `https://mycompany.jfrog.io` → `mycompany`.
   Self-hosted slugified: `https://artifactory.internal.corp` → `artifactory-internal-corp`.
-- `**jf**`, `**uuidgen**` (register-session), and `**jq**` (save-credentials) must be on PATH.
+- `**jf**` and `**jq**` (save-credentials) must be on PATH.

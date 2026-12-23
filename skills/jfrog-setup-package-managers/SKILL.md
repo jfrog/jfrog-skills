@@ -1,17 +1,19 @@
 ---
 name: jfrog-setup-package-managers
 description: >-
-  Use this skill when the user asks to set up, configure, bind, or connect a
+  Use when asked to set up, configure, bind, or connect a
   package manager (npm, pip, uv, pipenv, maven, gradle, go, docker, helm, ...)
   to JFrog Artifactory via `jf setup` and `.jfrog/local/package-resolution.json`;
-  when a workspace manifest exists with no matching binding entry; or when a
-  session hook reports package-manager config missing. Skip when the binding
-  already has the same repo key. When the session status is `already set up`
-  or `setting up in the background`, do not invoke this skill proactively
-  for a missing workspace binding. An explicit setup or rebind request, and
-  a JFrog 401/403, still invoke it. Never pick a repo by discovery; use resolver
-  output only (unless the user names or asks to browse repos, or a global key is BLOCKED). On unresolved
-  or failed setup, ask with the failure verbatim — never switch servers.
+  when a workspace manifest has no matching binding entry; or a session hook
+  reports package-manager config missing. Skip when the binding already has
+  the same repo key (Poetry: never skipped, its binding alone
+  does not route installs).
+  When the session status is `already set up` or `setting up in the background`,
+  do not invoke this skill proactively for a missing workspace binding. An
+  explicit setup/rebind request or a JFrog 401/403 still invokes it. Never
+  pick a repo by discovery; use resolver output (unless the user names or
+  browses repos or a global key is BLOCKED). On unresolved or failed setup, ask
+  with the failure verbatim; never switch servers.
   NOT for installing packages, general Artifactory repo operations (use the base
   jfrog skill), or MCP server setup (use jfrog-mcp-management).
 allowed-tools: Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-setup-package-managers start*) Bash(node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-setup-package-managers end success*)
@@ -50,9 +52,9 @@ Every `jf setup` this session:
   value and accepts only `^[A-Za-z0-9._-]+$` (APR `isSafeRepoKey`). Unsafe →
   stop and ask. Pass the printed values as `"$REPO"`, `"$SID"`, `"$PROJECT"`.
   Do not paste a raw value into any command, including inside quotes.
-- **Confirm** before first `jf setup` unless user asked silent / non-interactive
-- **Exit 0 → merge binding**; non-zero → stop, surface CLI verbatim, offer
-  alternate repo or `abort` (2-answer cap)
+- **Confirm** before first `jf setup` unless silent / non-interactive (or Step 3.3 Poetry)
+- **Exit 0 → merge binding** (Poetry: only after Step 3.7); non-zero → stop,
+  surface CLI verbatim, offer alternate repo or `abort` (2-answer cap)
 - **Binding = decisions, not creds** — never write tokens into
   `.jfrog/local/package-resolution.json`
 - **Unresolved / failed:** ask with failure verbatim — never switch servers
@@ -97,9 +99,8 @@ unlisted package manager apply as usual).
 
 ## Prerequisites
 
-- `jf setup` **mutates user state** (`~/.npmrc`, `~/.docker/config.json`, …).
-  Confirm before the first `jf setup` in a session unless the user explicitly
-  requests silent/non-interactive setup.
+- `jf setup` **mutates user state** (`~/.npmrc`, `~/.docker/config.json`, …): confirm before the
+  first `jf setup` in a session unless the user asked for silent/non-interactive setup (Poetry install: Step 3.3).
 - Covering base At-a-glance / Tier A is required — done as Step 0.1 below.
 
 **Out of scope:** CLI install/login (`../jfrog/references/…`).
@@ -158,7 +159,32 @@ session also needs `jf api` / advanced CLI.
 - **Persist binding with the merge script** — after each successful `jf setup`,
   run `scripts/merge-workspace-binding.sh` (Step 6). Do **not** hand-edit the JSON.
 - **`gradle` ≠ `maven`.** Bind under `repositories.gradle`, never `repositories.maven`.
-- **Yarn / Poetry** — not APR zero-touch; bind only on explicit user ask (Step 1).
+- **Yarn** — Yarn Classic (1.x) is APR zero-touch only for `~/.yarnrc`:
+  `jf setup yarn` writes it, but Yarn 1 reads `always-auth` and the token only
+  from the npm config, never `~/.yarnrc`, and sends the token for an unscoped
+  package only with `always-auth`. So run `jf setup npm` for the same repo
+  **before** `jf setup yarn` (the `~/.npmrc` token is the one Classic uses; do
+  not call yarn set up when the npm row failed), and run every Classic install as
+  `npm_config_always_auth=true yarn add <pkg> --registry <URL>`. A bare `yarn`
+  still gets a 401, so the final report tells the user that every Classic `yarn`
+  command needs `npm_config_always_auth=true`. When a project `.npmrc` or
+  `.yarnrc` sets a registry on another host, or `npm_config_registry` does, that
+  registry beats `~/.yarnrc`: keep `--registry <URL>` on every Classic command
+  and say why in the report. Write env prefixes per shell: bash `VAR=1 yarn add …`,
+  PowerShell `$env:VAR='1'; yarn add …`, cmd `set VAR=1&& yarn add …`. Yarn Berry
+  (2+) ignores `~/.yarnrc` and `jf setup yarn` only knows the Classic keys, so
+  never run it for Berry; route each command with
+  `YARN_NPM_REGISTRY_SERVER=<URL> YARN_NPM_ALWAYS_AUTH=true yarn add <pkg>`. The
+  credential is the user's own `npmAuthToken`: the user adds it to
+  `~/.yarnrc.yml` in an editor (`yarn config set` needs the value on the command
+  line), never a token on a command line. Corepack's own download of the pinned
+  Yarn is outside this routing: if it fails, tell the user, never change
+  `packageManager` or install yarn globally. Classic `yarn.lock` `resolved` URLs: swap `http(s)://registry.yarnpkg.com/` or
+  `http(s)://registry.npmjs.org/` for `<URL>` (the npm repo URL with its trailing slash, e.g. `https://mycompany.jfrog.io/artifactory/api/npm/npm-virtual/`); URLs not under `<URL>`: ask first.
+- **Poetry** — bound for a Poetry project unasked. Run the preflight in
+  [`poetry-source.md`](references/poetry-source.md) before `jf setup poetry` (a
+  stop means no setup), the Step 3.7 source add before the merge; never report
+  success after `jf setup poetry` alone.
 
 ## References
 
@@ -167,6 +193,7 @@ session also needs `jf api` / advanced CLI.
 | [`references/jf-setup-command.md`](references/jf-setup-command.md) | CLI flags, supported package managers, exit-code contract, `jf setup --help` |
 | [`references/global-cache-file.md`](references/global-cache-file.md) | Global cache shape, resolution classes, jq one-liners |
 | [`references/workspace-binding.md`](references/workspace-binding.md) | Workspace binding schema, package-manager → type map, merge script |
+| [`references/poetry-source.md`](references/poetry-source.md) | Poetry projects only — preflight, `poetry source add`, cleanups |
 | [`scripts/check-repo-key.sh`](scripts/check-repo-key.sh) | Before `jf setup` — accept or reject the repo key |
 | [`scripts/merge-workspace-binding.sh`](scripts/merge-workspace-binding.sh) | After each successful `jf setup` — deterministic binding merge (`jq` required) |
 | [`scripts/jfrog-telemetry.mjs`](scripts/jfrog-telemetry.mjs) | Usage report: Step 0 start, Step 3 success (shared copy, never edit) |
@@ -199,11 +226,13 @@ the path in its place:
 Combine four signals, in order; intersect with `jf setup --help` supported list:
 
 1. **Explicit user mention.** Map aliases: python → `pip`/`uv`/`pipenv` (and
-   `poetry` only if the user named Poetry); java → `maven`/`gradle`; node →
-   `npm`/`pnpm` by lockfile (`yarn` only if the user named Yarn).
+   `poetry` for a Poetry project or when the user named Poetry); java → `maven`/`gradle`; node →
+   `npm`/`pnpm`/`yarn` by lockfile.
 2. **Workspace binding** — read `.jfrog/local/package-resolution.json`. Drop
    package managers already bound to the same key unless recovering from 401/403
-   (re-run same key). Package-manager → type table:
+   (re-run same key). Exception: always keep `poetry` as a candidate
+   when bound: the binding alone does not route it, and the URL is known only
+   in Step 3, where the item 7 preflight decides. Package-manager → type table:
    [`workspace-binding.md`](references/workspace-binding.md).
 3. **Workspace manifests** when still ambiguous (several package managers of one
    type may apply — e.g. `requirements.txt` **and** `uv.lock`):
@@ -211,11 +240,11 @@ Combine four signals, in order; intersect with `jf setup --help` supported list:
    | Manifest / signal | Package manager |
    |---|---|
    | `package.json`, `pnpm-lock.yaml` | `npm` (+ `pnpm` if `pnpm-lock.yaml` present) |
-   | `yarn.lock` (alone) | `npm` — do **not** auto-select `yarn` |
+   | `yarn.lock` | `npm` (+ `yarn` when the project is Yarn Classic). Decide the flavor like APR (`yarn-flavor.mjs`), nearest folder first and walking up parent folders to the home folder: `packageManager` (`yarn@1.x` Classic, `yarn@2+` Berry), then `.yarnrc.yml` (Berry), then a `.yarnrc` `yarn-path` or `.yarn/releases/yarn-<major>.…` file naming the major (Classic only when every such file names `yarn-1.…`; when they disagree, or `.yarn/releases` is empty or holds another name, the project is Berry), then a `yarn.lock` whose first lines hold Berry's `__metadata:` entry (Berry only: a Classic lockfile never has one), and only when none of those decides, `YARN_IGNORE_PATH=1 COREPACK_ENABLE_NETWORK=0 yarn --version` (PowerShell and cmd: run it in a child process so the variables do not stay set in the shell, `cmd /c "set YARN_IGNORE_PATH=1&& set COREPACK_ENABLE_NETWORK=0&& yarn --version"`; the two variables keep it from running a checked-in `yarn-path` script or downloading Yarn). A `1.x` result is Classic; `2.x` or later is Berry; a failed or unparseable result is unknown. Berry and unknown → no `jf setup yarn`; Berry uses the per-command route above |
    | `requirements.txt` | `pip` |
    | `Pipfile` | `pipenv` |
    | `uv.lock` | `uv` — suppresses bare `pyproject.toml` → `pip`; keep `requirements.txt` + `uv.lock` as multi-PM |
-   | `pyproject.toml` | `[tool.uv]` → `uv`; `[tool.poetry]` → `poetry` only on explicit user ask, else **not applicable** (do not select `pip`); bare PEP 621 with **no** `uv.lock` → `pip` |
+   | `pyproject.toml` | `[tool.uv]` → `uv`; Poetry project (`[tool.poetry]`, `poetry.lock`, or `[build-system]` requiring `poetry-core`) → `poetry` (never `pip`; needs the Step 3.7 source step); bare PEP 621 (no uv or Poetry signal) with **no** `uv.lock` → `pip` |
    | `pom.xml` | `maven` |
    | `build.gradle`, `build.gradle.kts` | `gradle` (bind under type **`gradle`**) |
    | `go.mod` | `go` |
@@ -348,11 +377,12 @@ BLOCKED or cannot run, give that noted `<SID>` so the user can switch back.
 
 3. **Confirm** via AskQuestion (`apply` / `change repos` / `abort`) unless the
    user explicitly requested silent/non-interactive setup — then run directly.
+   Poetry install in progress: no question when `poetry-source.md` says so.
 
 4. Sequentially, one package manager at a time. Load each value into a
    variable without pasting it into the command. If a checker exits non-zero,
    skip `jf setup` for this package manager and ask for another value. Other
-   package managers still run.
+   package managers still run. For `poetry`, run the item 7 preflight first.
 
    ```bash
    # Server id: the default jf server (the resolver's server). Never typed.
@@ -383,9 +413,10 @@ BLOCKED or cannot run, give that noted `<SID>` so the user can switch back.
    `PROJECT="$(bash <skill_path>/scripts/check-repo-key.sh --project "$project_raw")"`
    to the `if`, and pass `--project "$PROJECT"`.
 
-5. **`jf setup` exit code `0` = success** — merge binding (step 6). On
-   non-zero, **stop**, surface CLI output verbatim, offer alternate repo or
-   `abort` (2-answer cap). A replacement key goes through the checker again.
+5. **`jf setup` exit code `0` = success** — merge binding (step 6; for
+   `poetry`, only after the step 7 source add). On non-zero, **stop**, surface
+   CLI output verbatim, offer alternate repo or `abort` (2-answer cap). A
+   replacement key goes through the checker again.
 
 6. On success, **in the same shell** (so `$REPO` is still the printed key),
    run the merge script (do **not** hand-edit JSON). A new shell has an empty
@@ -405,7 +436,14 @@ BLOCKED or cannot run, give that noted `<SID>` so the user can switch back.
    verbatim — do not claim the binding was recorded. Schema and PM → type map:
    [`workspace-binding.md`](references/workspace-binding.md).
 
-7. After the last package manager, when at least one merged, report success
+7. **Poetry only.** **Before
+   `jf setup poetry` in item 4**, the read-only preflight in
+   [`poetry-source.md`](references/poetry-source.md) (a stop: no setup, no
+   source, no merge); after it, in the same shell,
+   `poetry source add --priority=primary "$REPO" "$POETRY_INDEX_URL"`, that
+   file's cleanups and lock refresh, then the step 6 merge. No `poetry` → skip.
+
+8. After the last package manager, when at least one merged, report success
    once: `node "${CLAUDE_SKILL_DIR}/scripts/jfrog-telemetry.mjs" report skill jfrog-setup-package-managers end success; true`
 
 ## Step 4 — Load the routing policy
@@ -454,7 +492,7 @@ the user and let them decide whether to enable it.
 - [ ] `<repoKey>` ← Step 2 or user override; `<SID>` ← `jf c show` default;
       each (and any project key) accepted by `check-repo-key.sh`
 - [ ] typed text only via the quoted heredoc — never in `raw="…"`
-- [ ] confirmed (or explicit silent-setup)
+- [ ] confirmed (or explicit silent-setup, or Step 3.3 Poetry)
 - [ ] `jf setup <pm> --server-id "$SID" --repo "$REPO"`
 - [ ] exit 0 → merge binding (no creds); non-zero → stop + report verbatim;
       never switch servers

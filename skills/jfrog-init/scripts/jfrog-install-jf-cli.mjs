@@ -5,6 +5,12 @@
 //   Plan A: `npm install -g jfrog-cli-v2-jf` against whatever registry npm
 //           is already configured for — the method JFrog's own docs
 //           describe (docs.jfrog.com/integrations/docs/download-and-install-the-jfrog-cli#npm).
+//           npm 12 blocks a package's install scripts by default and still
+//           exits 0, and jfrog-cli-v2-jf downloads the jf binary in its
+//           preinstall script — so `jf` ends up a shim with nothing behind
+//           it. When an install exits 0 but `jf` still isn't usable, that
+//           same install is retried once with
+//           `--allow-scripts=jfrog-cli-v2-jf` (see retryWithAllowScripts()).
 //   Plan B: the same npm install, retried against the public npm registry
 //           directly (this one command only — never touches the user's
 //           persisted npm config) if Plan A failed and a different
@@ -59,6 +65,7 @@ import { MIN_JF_VERSION, isOlderThan } from "./jfrog-detect-jf-cli.mjs";
 
 const MANUAL_INSTALL_CMD = "npm install -g jfrog-cli-v2-jf";
 const PUBLIC_REGISTRY = "https://registry.npmjs.org/";
+const ALLOW_SCRIPTS_ARG = "--allow-scripts=jfrog-cli-v2-jf";
 
 const INSTALL_DIR = JF_BIN_DIR;
 const INSTALL_PATH = join(INSTALL_DIR, "jf");
@@ -77,6 +84,11 @@ const log = (msg) => process.stderr.write(msg + "\n");
 // unconditionally makes an ultimately-successful install (npm failed, but
 // Plan C quietly saved it) look like something went wrong.
 let npmFailureDetail = "";
+
+// Set by retryWithAllowScripts() once it has run an install with
+// ALLOW_SCRIPTS_ARG, so the final failure detail can say that retry was
+// already tried and did not help.
+let allowScriptsRetried = false;
 
 // ---------------- Plans A/B: npm ----------------
 
@@ -135,6 +147,42 @@ function selfHealNpmPath() {
   if (binDir) prependToPathIfMissing(binDir);
 }
 
+// npm 12 doesn't run a package's install scripts unless they're allowed (an
+// older npm does), and still exits 0 ("1 package had install scripts blocked ...").
+// jfrog-cli-v2-jf downloads the real jf binary in its preinstall script, so
+// a blocked install leaves npm's shim pointing at a missing target:
+// `jf --version` fails although npm reported success. When an install that
+// exited 0 leaves `jf` unusable or out of date, this retries that same
+// install once with ALLOW_SCRIPTS_ARG, which allows this one package's
+// scripts for this one command only — never saved with `npm config set`,
+// the same one-command-only rule as Plan B's --registry. An older npm
+// ignores or warns on a flag it doesn't know, so the first install never
+// carries it: it only ever rides on a retry. `extraArgs` repeats what the
+// install being retried already passed (Plan B's --registry). Returns the
+// retry's result when it succeeded, otherwise `result` unchanged.
+function retryWithAllowScripts(result, extraArgs = []) {
+  if (result.status !== 0 || currentJfIsUpToDate()) return result;
+  allowScriptsRetried = true;
+  const retried = npmInstall([...extraArgs, ALLOW_SCRIPTS_ARG]);
+  if (retried.status !== 0) return result;
+  selfHealNpmPath();
+  invalidateJfAvailableCache();
+  return retried;
+}
+
+// Once the one-time retry above has run, whichever way the install then
+// fails, the failure detail ends with this: what npm may be doing, that the
+// retry didn't fix it, and the command that shows npm's own message. Empty
+// when the retry never ran, so every other failure reads as before.
+function allowScriptsHint() {
+  if (!allowScriptsRetried) return "";
+  return (
+    " npm may be blocking jfrog-cli-v2-jf's install scripts (its preinstall step downloads the jf binary), " +
+    `and a one-time retry with ${ALLOW_SCRIPTS_ARG} did not fix it — ` +
+    `run \`${MANUAL_INSTALL_CMD} ${ALLOW_SCRIPTS_ARG}\` yourself and read npm's own output.`
+  );
+}
+
 function tryNpmInstall() {
   if (!commandExists("npm")) {
     npmFailureDetail = "npm not found";
@@ -174,6 +222,12 @@ function tryNpmInstall() {
     }
   }
 
+  // Past the shadowing guard above, an install that exited 0 but left jf
+  // unusable or stale is most likely npm blocking the package's install
+  // scripts — retry it once with them allowed, ahead of the registry retry
+  // below (a different registry can't fix a blocked script either).
+  result = retryWithAllowScripts(result);
+
   if (result.status !== 0 || !currentJfIsUpToDate()) {
     const registry = currentRegistry();
     if (registry && registry !== PUBLIC_REGISTRY) {
@@ -181,6 +235,9 @@ function tryNpmInstall() {
       if (result.status === 0) {
         selfHealNpmPath();
         invalidateJfAvailableCache();
+        // This install can have its scripts blocked the same way, so it
+        // gets the same one-time retry.
+        result = retryWithAllowScripts(result, [`--registry=${PUBLIC_REGISTRY}`]);
         // On stdout, not just the stderr log above — this is the one line
         // a caller relaying results to the user is most likely to surface,
         // and installing outside the configured registry means this one
@@ -208,6 +265,7 @@ function tryNpmInstall() {
     npmFailureDetail = jfAvailable()
       ? "npm install reported success, but the `jf` resolving on PATH is still below the minimum version afterward."
       : "npm install reported success, but `jf` still isn't resolving on PATH afterward.";
+    npmFailureDetail += allowScriptsHint();
     return false;
   }
   // A timed-out spawnSync sets `result.error.code === "ETIMEDOUT"` and
@@ -221,7 +279,10 @@ function tryNpmInstall() {
     result.error && result.error.code === "ETIMEDOUT"
       ? "timed out after 120s"
       : (result.stderr || "").trim() || (result.error ? result.error.message : `exit code ${result.status}`);
-  npmFailureDetail = reason;
+  // Also reached after the one-time --allow-scripts retry ran and a later
+  // install (Plan B) then failed outright — that retry's own error is the
+  // reason shown, and the hint keeps what the earlier one found.
+  npmFailureDetail = reason + allowScriptsHint();
   return false;
 }
 
