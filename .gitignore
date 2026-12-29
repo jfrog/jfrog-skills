@@ -5,6 +5,12 @@
 .idea/
 *.iml
 .vscode/
+
+# Personal Claude Code files. The rest of .claude/ is tracked.
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+
 node_modules/
 output/
 tests/data/

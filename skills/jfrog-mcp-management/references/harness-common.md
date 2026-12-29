@@ -12,12 +12,11 @@ plus **exactly one** harness file; do NOT open the others.
 
 The `CLAUDECODE` / `CURSOR_*` / `CODEX_*` / `OPENCODE` signals below
 mirror `../../jfrog/scripts/check-environment.mjs` `detectHarness()`; the
-`TERM_PROGRAM=vscode` editor hint is **not** in that script, and Devin and
-Kiro are **not** detected by the script. Each row's signal is **self-contained and
+`TERM_PROGRAM=vscode` editor hint is **not** in that script, and the script
+has no reliable signal for Devin and Kiro. Each row's signal is **self-contained and
 non-overlapping**, so detection does not depend on evaluation order. The VS
-Code harness file targets the **VS Code editor** (Copilot MCP support), not
-the standalone GitHub Copilot terminal CLI — the CLI (`COPILOT_CLI`) has no
-editor UI or `mcp.json`, so it falls through to harness-fallback.md.
+Code harness file is for the VS Code **Local** harness; the VS Code Copilot
+harness and the Copilot CLI use harness-copilot.md.
 
 1. Run `node "<skill_path>/../jfrog/scripts/check-environment.mjs"` and parse `tool=<name>` from
    the User-Agent line. When `tool` is `claude` or `cursor`, that matches the
@@ -38,6 +37,7 @@ editor UI or `mcp.json`, so it falls through to harness-fallback.md.
 | Codex | `CODEX_SANDBOX` / `CODEX_THREAD_ID` / `CODEX_CI` | harness-codex.md |
 | Cursor | `CURSOR_AGENT` / `CURSOR_CLI` / `CURSOR_TRACE_ID` env var | harness-cursor.md |
 | OpenCode | `OPENCODE` | harness-opencode.md |
+| Copilot | `COPILOT_AGENT_SESSION_ID` or `COPILOT_CLI` env var (the VS Code Copilot harness sets both, along with `AI_AGENT=github_copilot_vscode_agent`), **or** `COPILOT_AGENT=1` **and** `AI_AGENT` is not `github_copilot_vscode_agent` (the VS Code Local harness sets `COPILOT_AGENT=1` and that `AI_AGENT`, but neither of the first two) **and no `CODEX_*` / `OPENCODE` / `CLAUDECODE`/`CLAUDE_CODE_ENTRYPOINT` / `CURSOR_*` var is set** | harness-copilot.md |
 | Devin | Your system prompt / system instructions identify you as **Devin** (Devin Desktop / Devin Local / Devin CLI / Cognition). | harness-devin.md |
 | Kiro | Your system prompt / system instructions identify you as **Kiro** (Kiro IDE / `kiro-cli`). | harness-kiro.md |
 | Junie | Your system prompt / system instructions identify you as **Junie** (JetBrains IDE panel / Junie CLI). | harness-junie.md |

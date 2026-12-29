@@ -4,9 +4,9 @@ Kiro-specific config for the `jfrog-mcp-management` skill (Kiro IDE and
 `kiro-cli`). Read this together with [harness-common.md](harness-common.md)
 (shared entry rules and success criterion). You reached this file because
 Step A matched **Kiro**: your system prompt / system instructions identify
-you as Kiro (Kiro IDE or `kiro-cli`). The environment script does not detect
-Kiro. Config, key, and env syntax are identical on both surfaces — no need to
-tell them apart for this workflow.
+you as Kiro (Kiro IDE or `kiro-cli`). The environment script has no reliable
+signal for Kiro, so do not wait for `tool=kiro`. Config, key, and env syntax are
+identical on both surfaces — no need to tell them apart for this workflow.
 
 ## Config files
 

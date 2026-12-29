@@ -112,7 +112,7 @@ If `$CACHE` does not exist, or the SID branch is missing, the hook has
 not yet resolved on this machine for this server — fall back to reading
 the injected "Resolved URLs for this session" table in agent context
 (parse the URL to recover `repoKey`, then load it through the quoted heredoc
-in SKILL.md Step 3.4 — never into `raw="…"`), and if that is also absent, treat
+in [`typed-text.md`](typed-text.md) — never into `raw="…"`), and if that is also absent, treat
 every package manager as `unresolved` and prompt the user (Step 2).
 
 The resolver refreshes stale entries on session start (TTL + agents-conf.json mtime).

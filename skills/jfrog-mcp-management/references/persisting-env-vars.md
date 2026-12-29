@@ -4,6 +4,7 @@ Read this for **shell-based harnesses** when a Step 3 input needs to be exported
 so its value takes effect. How each harness picks up the exported variable:
 
 - **Claude Code** — a `${VAR}` reference in the config.
+- **Copilot** — a `${VAR}` reference in the config.
 - **Cursor** — a `${env:VAR}` reference in the config.
 - **Devin Desktop / Devin CLI** — a `${env:VAR}` reference in the config.
 - **Kiro (IDE / `kiro-cli`)** — a `${VAR}` reference in the config, gated by a
@@ -15,7 +16,7 @@ so its value takes effect. How each harness picks up the exported variable:
   also forwards its ambient environment to local MCP servers).
 
 This applies to any secret, or a non-secret you chose to keep out of the config as
-a reference. (VS Code does not use shell env for this — it prompts for `inputs`
+a reference. (The VS Code Local harness does not use shell env for this — it prompts for `inputs`
 values and stores them itself; skip this file.)
 
 These references resolve from the shell that launched the agent, so the variable

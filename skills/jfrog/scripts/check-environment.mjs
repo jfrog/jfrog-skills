@@ -446,9 +446,8 @@ function foldAgentName(raw) {
 }
 
 function isCopilotVscodePluginAlias() {
-  return (
-    foldAgentName(env("AI_AGENT")) === "github_copilot_vscode_agent" ||
-    foldAgentName(env("AGENT")) === "github_copilot_vscode_agent"
+  return [env("AI_AGENT"), env("AGENT")].some(
+    (value) => knownAgentKey(foldAgentName(value)) === COPILOT_VSCODE_KEY,
   );
 }
 
@@ -483,11 +482,10 @@ function detectHostClient() {
   return hostTerminalName();
 }
 
-// Map a generic AI_AGENT/AGENT value (agents.md proposal, @vercel/detect-agent)
-// to a canonical name. Strips a version suffix (e.g. "goose@1.2.3") and lowercases.
-// Empty input → empty; unrecognized non-empty → "unknown".
-// Accepts both hyphenated ecosystem ids and our underscore/canonical forms so
-// AI_AGENT=roo_code / amazon_q / qwen round-trip the same as the Go CLI.
+// Names a generic AI_AGENT/AGENT value can hold, and the canonical name of each.
+// Keys use hyphens; knownAgentKey also accepts underscore spellings. Keep in step
+// with known_agent_name in check-environment.sh.
+const COPILOT_VSCODE_KEY = "github-copilot-vscode-agent";
 const AGENT_ALIASES = {
   "claude-code": "claude",
   claude: "claude",
@@ -499,18 +497,42 @@ const AGENT_ALIASES = {
   "github-copilot": "copilot",
   "copilot-cli": "copilot",
   copilot: "copilot",
-  github_copilot_vscode_agent: "copilot",
+  "github-copilot-vscode-agent": "copilot",
   kilocode: "kilocode",
+  "kilo-code": "kilocode",
+  kilo: "kilocode",
   "roo-code": "roo_code",
-  roo_code: "roo_code",
   codex: "codex",
+  "codex-cli": "codex",
   windsurf: "windsurf",
   aider: "aider",
   cline: "cline",
   opencode: "opencode",
+  "open-code": "opencode",
   "opencode-jfrog-plugin": "opencode",
   amp: "amp",
   augment: "augment",
+  "augment-cli": "augment",
+  auggie: "augment",
+  devin: "devin",
+  kiro: "kiro",
+  "kiro-cli": "kiro",
+  openhands: "openhands",
+  openclaw: "openclaw",
+  hermes: "hermes",
+  "hermes-agent": "hermes",
+  "mistral-vibe": "mistral_vibe",
+  deepagents: "deepagents",
+  // GitLab Duo names its language server: "gitlab-lsp_<version>__<editor>".
+  "gitlab-lsp": "gitlab_duo",
+  "gitlab-duo": "gitlab_duo",
+  grok: "grok",
+  "grok-cli": "grok",
+  "grok-build": "grok",
+  pi: "pi",
+  v0: "v0",
+  fx: "fx",
+  warp: "warp",
   "qwen-code": "qwen",
   qwen: "qwen",
   antigravity: "antigravity",
@@ -519,14 +541,28 @@ const AGENT_ALIASES = {
   trae: "trae",
   "amazon-q-cli": "amazon_q",
   "amazon-q": "amazon_q",
-  amazon_q: "amazon_q",
   junie: "junie",
 };
 
+// The AGENT_ALIASES key of a folded value, or "" when the name is not listed, by
+// the same rule as the Go CLI. Agents add version and surface after the name
+// ("devin_3000-11-1_agent"), so "_<digit>…" is dropped. Nothing else is:
+// pi_worker_agent, pi_worker_1 and "pi-hole" are not "pi".
+function knownAgentKey(value) {
+  const key = value.replace(/_[0-9].*$/s, "").replaceAll("_", "-");
+  return Object.hasOwn(AGENT_ALIASES, key) ? key : "";
+}
+
+// Map a generic AI_AGENT/AGENT value (agents.md proposal, @vercel/detect-agent)
+// to a canonical name. Lowercases and strips an "@1.2.3" suffix. Empty, 0, false,
+// no, off → empty (no agent); unrecognized → "unknown".
 function canonicalAgentName(input) {
-  const raw = foldAgentName(input);
-  if (raw === "") return "";
-  return Object.hasOwn(AGENT_ALIASES, raw) ? AGENT_ALIASES[raw] : "unknown";
+  const name = foldAgentName(input);
+  if (["", "0", "false", "no", "off"].includes(name)) return "";
+  // github_copilot_cloud_agent is not listed on purpose, so it asks the user:
+  // jfrog-ai-catalog installs into VS Code for tool=copilot. The Go CLI does
+  // count it as copilot.
+  return AGENT_ALIASES[knownAgentKey(name)] ?? "unknown";
 }
 
 // Detect the calling harness from environment signals. First-match order matches
@@ -575,10 +611,11 @@ function detectHarness() {
     return "junie";
   }
   // aider and amazon_q have no reliable session env — AI_AGENT / AGENT only.
-  if (any("AI_AGENT", "AGENT"))
-    return canonicalAgentName(env("AI_AGENT") || env("AGENT"));
+  // AGENT counts only when AI_AGENT names no agent (blank, 0, false, no, off).
   // No match → empty; the emitter may still apply MODEL_SLUG→unknown.
-  return "";
+  return (
+    canonicalAgentName(env("AI_AGENT")) || canonicalAgentName(env("AGENT"))
+  );
 }
 
 // Version from SKILL.md YAML frontmatter (metadata.version), or "unknown".

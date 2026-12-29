@@ -15,12 +15,17 @@ function askpassHas(env, ...parts) {
   });
 }
 
-// Copilot Chat in VS Code hides most VS Code variables but names itself.
+// Copilot Chat in VS Code hides most VS Code variables but names itself. Same name rule as
+// foldAgentName and knownAgentKey in check-environment.mjs: only the version is dropped.
 function isCopilotChat(env) {
-  return [env.AI_AGENT, env.AGENT].some((v) =>
-    String(v || "")
-      .toLowerCase()
-      .startsWith("github_copilot_vscode_agent"),
+  return [env.AI_AGENT, env.AGENT].some(
+    (v) =>
+      String(v || "")
+        .trim()
+        .toLowerCase()
+        .split("@")[0]
+        .replace(/_[0-9].*$/s, "")
+        .replaceAll("_", "-") === "github-copilot-vscode-agent",
   );
 }
 
@@ -32,6 +37,9 @@ const SIGNALS = [
     "claude-code",
     (e) => e.CLAUDECODE || e.CLAUDE_CODE_ENTRYPOINT || e.CLAUDE_CODE_SESSION_ID,
   ],
+  // The VS Code Copilot harness sets COPILOT_AGENT_SESSION_ID (the Local harness does not). Migrate
+  // doesn't support its files yet, so it must not pass as VS Code: any other supported signal fails closed.
+  ["copilot", (e) => e.COPILOT_AGENT_SESSION_ID],
   // Copilot Chat's own id, so it outranks a Cursor terminal VS Code was started from.
   ["vscode", isCopilotChat],
   [

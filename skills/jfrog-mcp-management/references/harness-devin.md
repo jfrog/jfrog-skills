@@ -5,7 +5,7 @@ Devin Local in Devin Desktop). Read this together with
 [harness-common.md](harness-common.md) (shared entry rules and success
 criterion). You reached this file because Step A matched **Devin**: your
 system prompt / system instructions identify you as Devin. The environment
-script does not detect Devin.
+script has no reliable signal for Devin, so do not wait for `tool=devin`.
 
 This harness targets the **Devin plugin** path only.
 

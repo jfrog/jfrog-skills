@@ -92,7 +92,7 @@ At a glance is the floor for partial readers. Domain refs → on-demand via
 | **Preserving command output** | Short rule in SKILL.md; Tier B **MUST** `references/preserving-command-output.md` |
 | **Before you run `jf` — quick checklist** | Recency = Tier A At-a-glance + Tier B only when next action needs `jf api` / advanced CLI |
 
-Authoring: `instruction-patterns.md` → Primacy / recency; rule: `skill-validation.mdc`.
+Authoring: `instruction-patterns.md` → Primacy / recency; rule: `skill-validation.md`.
 
 ### Agent identity table
 
@@ -110,7 +110,7 @@ Skill/adoption pies chart `ua.agent_session`. APR `trigger=hook` harness widgets
 
 `detect_harness()` is **not** the CLI session table. Do not narrow it. Claude/Cursor product envs (`CLAUDECODE`, `CURSOR_TRACE_ID`, …) stay so Agent Guard routes when a human IDE terminal is open.
 
-**CLI session** source of truth: `jfrog-cli-core/common/commands/execution_context.go`. Client is the host app: editor-owned env first (`ZED_TERM`, `TERMINAL_EMULATOR=JetBrains-JediTerm`, Cursor vars, askpass path for VS Code forks), then standalone `claude`, then a short `TERM_PROGRAM` name. Copilot in IntelliJ reports `jetbrains`, not `vscode`. Forks resolve before plain `vscode`. Inherited `TERM_PROGRAM=vscode` is omitted (P13). Cowork (`CLAUDE_CODE_IS_COWORK`) emits wire `claude`. Kilo is `KILOCODE_FEATURE=cli` only.
+**CLI session** source of truth: `jfrog-cli-core/common/commands/execution_context.go`. Client is the host app: editor-owned env first (`ZED_TERM`, `TERMINAL_EMULATOR=JetBrains-JediTerm`, Cursor vars, askpass path for VS Code forks), then standalone `claude`, then a short `TERM_PROGRAM` name. Copilot in IntelliJ reports `jetbrains`, not `vscode`. Forks resolve before plain `vscode`. Inherited `TERM_PROGRAM=vscode` is omitted (P13). Cowork (`CLAUDE_CODE_IS_COWORK`) emits wire `claude`. Kilo's signals are in that table.
 
 **CLI release pin:** companions [jfrog-cli-core#1602](https://github.com/jfrog/jfrog-cli-core/pull/1602) + [jfrog-cli#3645](https://github.com/jfrog/jfrog-cli/pull/3645) shipped `ai-agent/` from ~2.118. Skills omit parens `client=` at `AGENT_UA_MIN_CLI_VERSION` (**2.120.0**) and always emit `tool=` when known.
 
@@ -138,9 +138,10 @@ Skill `detect_harness()` product signals (Guard — humans included):
 | `iflow` | `IFLOW_CLI` |
 | `trae` | `TRAE_AI_SHELL_ID` |
 | `amazon_q` | `AI_AGENT` / `AGENT` only |
+| `devin`, `kiro`, `openhands`, `openclaw`, `hermes`, `mistral_vibe`, `deepagents`, `gitlab_duo`, `grok`, `pi`, `v0`, `fx`, `warp` | `AI_AGENT` / `AGENT` only |
 | `unknown` | `AI_AGENT` / `AGENT` set to an unrecognized value |
 
-Common `AI_AGENT` / `AGENT` aliases: `claude-code`→`claude`, `gemini-cli`→`gemini`, `cursor-cli`→`cursor`, `github-copilot`/`copilot-cli`/`github_copilot_vscode_agent`→`copilot`, `roo-code`→`roo_code`, `amazon-q`/`amazon-q-cli`→`amazon_q`, `qwen-code`→`qwen`. Version suffixes (`goose@1.2.3`) are stripped.
+Common `AI_AGENT` / `AGENT` aliases: `claude-code`→`claude`, `gemini-cli`→`gemini`, `cursor-cli`→`cursor`, `github-copilot`/`copilot-cli`/`github_copilot_vscode_agent`→`copilot`, `roo-code`→`roo_code`, `amazon-q`/`amazon-q-cli`→`amazon_q`, `qwen-code`→`qwen`, `gitlab-lsp`→`gitlab_duo`. Hyphen and underscore spellings are equal. A version and what follows it (`goose@1.2.3`, `devin_3000-11-1_agent`) is stripped; other values stay whole (`pi_worker_1` and `pi_worker_agent` are `unknown`). `0`, `false`, `no` and `off` mean no agent. A Copilot surface other than VS Code (`github_copilot_cloud_agent`) and `cowork` stay `unknown`, because the skills choose an install or config target from `tool=`; the CLI counts them as `copilot` and `claude`. The full list is `AGENT_ALIASES` in `check-environment.mjs`; `known_agent_name` in `check-environment.sh` must match it.
 
 ### Reference files
 

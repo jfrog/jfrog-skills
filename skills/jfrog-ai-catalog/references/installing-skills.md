@@ -68,8 +68,9 @@ If `tool` is `unknown`, empty, or not in the table — do **not** guess. Ask
 the user for the desired install path and use `--path <dir>` instead.
 **Exception — Kiro and Junie (install only):** `jf` accepts neither
 `--harness kiro` nor `--harness junie`, so if you're self-identified as either
-(Kiro IDE / `kiro-cli`, or Junie — `check-environment.mjs` detects Junie but not
-Kiro), skip asking and use `--path` directly: `.kiro/skills` (project) /
+(Kiro IDE / `kiro-cli`, or Junie — whatever `tool=` says, because
+`check-environment.mjs` has no reliable signal for Kiro), skip asking and use
+`--path` directly: `.kiro/skills` (project) /
 `~/.kiro/skills` (global, or `$KIRO_HOME/skills` if `KIRO_HOME` is set) for
 Kiro; `.junie/skills` (project) / `~/.junie/skills` (global) for Junie. This
 exception does not extend to `jf skills list` — see *List currently installed

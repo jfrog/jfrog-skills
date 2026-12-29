@@ -20,11 +20,9 @@ if SID="$(bash <skill_path>/scripts/check-repo-key.sh --server-id "$sid_raw")" \
 fi
 ```
 
-With a project, load `project_raw` through the quoted heredoc in SKILL.md
-Step 3.4, add
-`PROJECT="$(bash <skill_path>/scripts/check-repo-key.sh --project "$project_raw")"`
-to the `if`, and pass `--project "$PROJECT"`. Typed text never goes into
-`raw="…"`.
+With a project, follow [`typed-text.md`](typed-text.md): load `project_raw`
+through the quoted heredoc, add the `PROJECT=` check to the `if`, and pass
+`--project "$PROJECT"`. Typed text never goes into `raw="…"`.
 
 The shell parses a pasted value before `jf` starts. The checker trims its
 input and accepts only `^[A-Za-z0-9._-]+$` (APR `isSafeRepoKey`). `jf` then
@@ -85,7 +83,7 @@ Do not continue to the next package manager after a failure.
   Step 3.7), which edits `pyproject.toml`, and merge the binding only after
   that. Skip when `poetry` is not on `PATH`.
 - Prefer `npm` / `pnpm` for Node. `yarn.lock` → `npm`, plus `yarn` only for a
-  Yarn Classic project (see SKILL.md Step 1); never `jf setup yarn` for Berry.
+  Yarn Classic project (see [`node.md`](node.md), Yarn flavor); never `jf setup yarn` for Berry.
   APR zero-touch omits poetry; this skill binds Poetry itself, for a Poetry
   project.
 
