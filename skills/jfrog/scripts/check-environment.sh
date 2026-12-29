@@ -287,8 +287,8 @@ fold_agent_name() {
 }
 
 is_copilot_vscode_plugin_alias() {
-  [[ "$(fold_agent_name "${AI_AGENT:-}")" == "github_copilot_vscode_agent" ]] \
-    || [[ "$(fold_agent_name "${AGENT:-}")" == "github_copilot_vscode_agent" ]]
+  [[ "$(known_agent_key "$(fold_agent_name "${AI_AGENT:-}")")" == "github-copilot-vscode-agent" ]] \
+    || [[ "$(known_agent_key "$(fold_agent_name "${AGENT:-}")")" == "github-copilot-vscode-agent" ]]
 }
 
 # detect_host_client prints the app hosting this session. Mirrors detectClient()
@@ -335,38 +335,70 @@ detect_host_client() {
   fi
 }
 
+# known_agent_key prints the known name of a folded value, spelled with hyphens,
+# or nothing when the name is not listed, by the same rule as the Go CLI. Agents
+# add version and surface after the name ("devin_3000-11-1_agent"), so
+# "_<digit>…" is dropped. Nothing else is: pi_worker_agent, pi_worker_1 and
+# "pi-hole" are not "pi".
+known_agent_key() {
+  local key="${1%%_[0-9]*}"
+  key="${key//_/-}"
+  [[ "$(known_agent_name "$key")" == "unknown" ]] || echo "$key"
+}
+
 # Map a generic AI_AGENT/AGENT value (agents.md proposal, @vercel/detect-agent)
-# to a canonical name. Strips a version suffix (e.g. "goose@1.2.3") and lowercases.
-# Empty input → nothing; unrecognized non-empty → "unknown".
-# Accepts both hyphenated ecosystem ids and our underscore/canonical forms so
-# AI_AGENT=roo_code / amazon_q / qwen round-trip the same as the Go CLI.
+# to a canonical name. Lowercases and strips an "@1.2.3" suffix. Empty, 0, false,
+# no, off → nothing (no agent); unrecognized → "unknown".
 canonical_agent_name() {
   local raw
-  raw="$(printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
-  raw="${raw%%@*}"
-  raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
+  raw="$(fold_agent_name "$1")"
   case "$raw" in
-    "") ;;
+    "" | 0 | false | no | off) return 0 ;;
+  esac
+  # github_copilot_cloud_agent is not listed on purpose, so it asks the user:
+  # jfrog-ai-catalog installs into VS Code for tool=copilot. The Go CLI does
+  # count it as copilot.
+  known_agent_name "$(known_agent_key "$raw")"
+}
+
+# known_agent_name prints the canonical name for one lowercase, hyphenated name.
+# Keep in step with AGENT_ALIASES in check-environment.mjs.
+known_agent_name() {
+  case "$1" in
     claude-code|claude) echo "claude" ;;
     gemini-cli|gemini) echo "gemini" ;;
     goose) echo "goose" ;;
     cursor-cli|cursor) echo "cursor" ;;
-    github-copilot|copilot-cli|copilot|github_copilot_vscode_agent) echo "copilot" ;;
-    kilocode) echo "kilocode" ;;
-    roo-code|roo_code) echo "roo_code" ;;
-    codex) echo "codex" ;;
+    github-copilot|copilot-cli|copilot|github-copilot-vscode-agent) echo "copilot" ;;
+    kilocode|kilo-code|kilo) echo "kilocode" ;;
+    roo-code) echo "roo_code" ;;
+    codex|codex-cli) echo "codex" ;;
     windsurf) echo "windsurf" ;;
     aider) echo "aider" ;;
     cline) echo "cline" ;;
-    opencode|opencode-jfrog-plugin) echo "opencode" ;;
+    opencode|open-code|opencode-jfrog-plugin) echo "opencode" ;;
     amp) echo "amp" ;;
-    augment) echo "augment" ;;
+    augment|augment-cli|auggie) echo "augment" ;;
+    devin) echo "devin" ;;
+    kiro|kiro-cli) echo "kiro" ;;
+    openhands) echo "openhands" ;;
+    openclaw) echo "openclaw" ;;
+    hermes|hermes-agent) echo "hermes" ;;
+    mistral-vibe) echo "mistral_vibe" ;;
+    deepagents) echo "deepagents" ;;
+    # GitLab Duo names its language server: "gitlab-lsp_<version>__<editor>".
+    gitlab-lsp|gitlab-duo) echo "gitlab_duo" ;;
+    grok|grok-cli|grok-build) echo "grok" ;;
+    pi) echo "pi" ;;
+    v0) echo "v0" ;;
+    fx) echo "fx" ;;
+    warp) echo "warp" ;;
     qwen-code|qwen) echo "qwen" ;;
     antigravity) echo "antigravity" ;;
     crush) echo "crush" ;;
     iflow) echo "iflow" ;;
     trae) echo "trae" ;;
-    amazon-q-cli|amazon-q|amazon_q) echo "amazon_q" ;;
+    amazon-q-cli|amazon-q) echo "amazon_q" ;;
     junie) echo "junie" ;;
     *) echo "unknown" ;;
   esac
@@ -423,7 +455,14 @@ detect_harness() {
     echo "junie"
   elif [[ -n "${AI_AGENT:-}" || -n "${AGENT:-}" ]]; then
     # aider and amazon_q have no reliable session env — AI_AGENT / AGENT only.
-    canonical_agent_name "${AI_AGENT:-${AGENT:-}}"
+    # AGENT counts only when AI_AGENT names no agent (blank, 0, false, no, off).
+    local named
+    named="$(canonical_agent_name "${AI_AGENT:-}")"
+    if [[ -n "$named" ]]; then
+      echo "$named"
+    else
+      canonical_agent_name "${AGENT:-}"
+    fi
   fi
   # No match → print nothing; emitter may still apply MODEL_SLUG→unknown.
 }

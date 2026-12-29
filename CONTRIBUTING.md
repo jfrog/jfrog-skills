@@ -112,6 +112,26 @@ cell count and an estimate (`--help` lists them). Every cell is a paid model
 run, so the script plays nothing without `--yes`. Local results stay in
 `eval/runs/` and never gate a PR.
 
+### Choosing checks
+
+Say each rule as a typed check in `expect`, and write a `*.verify.py` only for logic
+no check can say (values parsed from one place and compared with another, a count,
+patterns that depend on each other). Name the check you ruled out before you write one;
+if the framework lacks a check, suggest it to WEP instead of coding around it.
+
+- A value the agent must repeat (a version, a user agent): `capture` it from a `shell`
+  check's stdout, then use `${name}` in `answer_includes`, `answer_matches` or `shell_absent`.
+- The shape of the reply (it ends with a note, has a whole word): `answer_matches`.
+- A tool the agent must not call, or a file it must not touch: `tool_absent` with an `input`
+  glob, `home_unchanged`, `files_unchanged_except`, `shell_absent_after`.
+- The machine the agent starts on: `workspace` and `home` bring files and `tools` hides or
+  stubs a CLI, each from a file named `<id>.<name>` beside the scenario.
+- Give a check a one-line `description` when its id does not say what it guards.
+- Read stdout, not stderr: agents often merge the two with `2>&1`, so a `stderr_contains`
+  fails on a correct run. The one exception is the JSON `check-environment.mjs` writes to
+  stderr (`cli_installed`, `meets_minimum_version`, `suggest_upgrade`), where that field is
+  the only proof the scenario's situation played.
+
 ### Tags and profiles
 
 Every scenario has two `"tags"`: one says when it plays, the other what a
@@ -140,17 +160,24 @@ its CI run on every PR harness, and `capability` until then, saying in its
 
 In CI, the "Skill scenario eval (WEP)" check,
 `.github/workflows/skill-scenario-eval.yml`, plays the same scenarios through
-WEP's `wep-eval.yml` on pull requests from this repository that are not drafts
-and touch `skills/`, `eval/`, or the workflow and its scripts. A push
+WEP's `wep-eval.yml` on pull requests from this repository that are not drafts.
+It starts on every such PR, so its "Skill scenario verdict" job always reports:
+that job is the one to make required. It fails when the eval fails (a
+regression scenario failed on Claude or Cursor, or the run failed) or the PR is
+a draft, and passes when the eval passed or played nothing. A pull request
+from a fork gets no secrets, so it plays nothing and its verdict passes:
+to test a fork's scenario changes, push them to a branch of this repository. The release pipeline (`release.yml`)
+calls the same workflow beside its build: every smoke scenario plays on Claude
+and Cursor, and a failed verdict stops the release (`skip-e2e` skips it). A push
 plays only the scenarios whose file or whose skill (`under_test.name`) changed,
 or all of them when the experiment definition or the WEP pin changed, and a
 scenario plays again until all its cells pass; the comment keeps the other
 scenarios' last results. A scenario the PR has not played yet plays only when
 its inputs, or `.github/scripts/plugin-eval-inputs.py`, differ from the base
 branch. Dispatch plays all.
-PRs play the smoke scenarios on Claude and Cursor (at most 16 cells, the 8
+PRs play the smoke scenarios on Claude and Cursor (at most 30 cells, the 15
 Claude ones about 0.20 USD each on Sonnet 5.5); the full profile (manual dispatch) plays smoke and
-full scenarios and also Copilot CLI (24 cells), whose gates are informative; extra repetitions run only by manual dispatch. Each cell has a
+full scenarios and also Copilot CLI (three cells per scenario, at 0.75 USD each in the run cap), whose gates are informative. Copilot cannot run an `invoke` turn, so a scenario that has one errors on Copilot instead of being scored: a full run scores those scenarios on Claude and Cursor only; extra repetitions run only by manual dispatch. Each cell has a
 soft budget of 1 USD, the whole run a soft budget of 0.75 USD per cell, both
 checked before a turn or cell starts. The results land in one PR comment,
 updated in place. It opens with the verdict, a grid of the regression and
@@ -158,8 +185,10 @@ capability counts per harness, and one row per scenario with a column per
 harness that names the failed checks; the details are folded below. A
 regression scenario must pass every scored cell (a cell a budget or turn cap
 stopped before it was scored is not counted), and a failed regression gate on
-Claude or Cursor turns the check red, but the check is not required, so it never
-blocks the merge.
+Claude or Cursor turns the "Skill scenario verdict" check red. That check blocks
+the merge once it is required on master; mark it required only after the
+workflow with the verdict job is on master, or every open PR waits for a check
+its base never reports.
 `.github/scripts/plugin-eval-inputs.py` derives the CI definition from
 `eval/jfrog-init.experiment.json`, so edit only that file.
 
@@ -167,10 +196,10 @@ blocks the merge.
 
 Session invariants / long skills: top `## At a glance (always-read core)` + tail
 `## Before you run … checklist`. Canonical pattern + summary fidelity:
-[`.cursor/skills/skill-authoring/references/instruction-patterns.md`](.cursor/skills/skill-authoring/references/instruction-patterns.md).
+[`.claude/skills/skill-authoring/references/instruction-patterns.md`](.claude/skills/skill-authoring/references/instruction-patterns.md).
 **Gotchas / caveats / known issues / do-don'ts / strict enforcements** must
 never be framed as optional or on-demand — see that file → Gotchas / hard
-rules. Enforcement: [`.cursor/rules/skill-validation.mdc`](.cursor/rules/skill-validation.mdc).
+rules. Enforcement: [`.claude/rules/skill-validation.md`](.claude/rules/skill-validation.md).
 Examples: `skills/jfrog/SKILL.md`, `skills/jfrog-setup-package-managers/SKILL.md`.
 
 ## Local Development
@@ -412,7 +441,7 @@ For each new `jfrog/<repo>`:
    (`pin_updates` only, e.g. `jetbrains-plugin`), confirm the pin file on
    `main` instead of a tag.
 6. **Versions dashboard** — add the repo to
-   `.cursor/skills/skills-versions-report/config/sources.json` if it should
+   `.claude/skills/skills-versions-report/config/sources.json` if it should
    appear on `/versions/` (that list is separate from `plugins.json`).
 
 Use the `name` field as the github.com repo slug. Do **not** document nicknames

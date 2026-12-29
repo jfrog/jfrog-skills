@@ -158,7 +158,7 @@ hard-coded in this skill. Read
 [references/harness-common.md](references/harness-common.md) first: it holds the
 shared entry rules and a routing table that tells you which SINGLE harness file
 to open (`harness-claude.md`, `harness-codex.md`, `harness-cursor.md`,
-`harness-opencode.md`, `harness-vscode.md`, …).
+`harness-opencode.md`, `harness-copilot.md`, `harness-vscode.md`, …).
 **Read common + exactly one harness file — do NOT open the others.** Then use
 that harness file's fields wherever a step says "per harness-config". Adding a
 new agent is a new `harness-<name>.md` file, with no change to this workflow.
@@ -222,18 +222,20 @@ project key.
   [references/harness-common.md](references/harness-common.md) for the file path,
   the top-level key, AND that harness's **default scope** — do not assume project
   scope. Most harnesses default to the project-level file (Claude Code
-  `.mcp.json`, Cursor `.cursor/mcp.json`), but **VS Code, Codex, and OpenCode
-  default to the user-level file** (VS Code `mcp.json`, Codex
+  `.mcp.json`, Cursor `.cursor/mcp.json`), but **Copilot, VS Code, Codex, and
+  OpenCode default to the user-level file** (Copilot `$COPILOT_HOME/mcp-config.json`,
+  VS Code `mcp.json`, Codex
   `~/.codex/config.toml`, OpenCode `~/.config/opencode/opencode.json`) and treat
-  their project file (`.vscode/mcp.json`, trusted `.codex/config.toml`, project
-  `opencode.json`) as the opt-in scope. Follow the "Config files" row in the
+  their project file (Copilot workspace `.github/mcp.json`, `.vscode/mcp.json`, trusted
+  `.codex/config.toml`, project `opencode.json`) as the opt-in scope. Follow the "Config files" row in the
   harness file, not a fixed default here.
   Create the target file if missing, using that harness's top-level key (e.g.
   `{ "mcpServers": {} }`, or `{ "servers": {} }` for VS Code).
 - Switch to the harness's **other** scope only when the user asks: "personal
   only" / "do not commit" → user-level on Claude Code/Cursor; "for this project"
   / "commit" / "share with the team" → workspace `.vscode/mcp.json` on VS Code
-  (project `opencode.json` on OpenCode, trusted `.codex/config.toml` on Codex).
+  (workspace `.github/mcp.json` on Copilot, project `opencode.json` on OpenCode,
+  trusted `.codex/config.toml` on Codex).
   Respect any per-file note in the reference (e.g. Claude Code user scope is
   `~/.claude.json`, NOT `projects.<path>.mcpServers`).
 - Do not ask which scope unless the user brings it up.
@@ -334,10 +336,10 @@ a `routing.target: "gateway"` this harness cannot express or an empty
 Handling: **secrets** (`isSecret=true`) MUST be a value reference, NEVER a raw
 value — never take a secret in chat, echo it, or write it into config.
 **Non-secrets** may be a literal or a reference. For the exact syntax and, on
-shell-based harnesses (Claude Code, Cursor, Codex, Devin, Kiro, OpenCode), how the
+shell-based harnesses (Claude Code, Copilot, Cursor, Codex, Devin, Kiro, OpenCode), how the
 user exports/persists the variable, see the harness file. On these harnesses you
 MUST read [references/persisting-env-vars.md](references/persisting-env-vars.md)
-before editing a startup file. (VS Code
+before editing a startup file. (The VS Code Local harness
 prompts for `inputs` values on first start — no shell export.)
 
 ## Step 4: Write the config entry
@@ -392,9 +394,11 @@ relaunch.
 
 Then tell the user:
 1. Provide every value reference from the entry — export it in the launching
-   shell (Claude Code, Cursor, Kiro, Devin, Codex, OpenCode — see
+   shell (Claude Code, Copilot, Cursor, Kiro, Devin, Codex, OpenCode — see
    [references/persisting-env-vars.md](references/persisting-env-vars.md)), or
-   supply it at the first-start `inputs` prompt (VS Code). Unset values cause
+   supply it at the first-start `inputs` prompt (VS Code Local harness; the
+   VS Code Copilot harness uses the shell export, not a prompt). Name each
+   variable to export. Unset values cause
    warnings and runtime failures. When Step 4 wrote a **Gateway entry** there
    is nothing to export — that entry has no `env` and no value reference. (A
    stdio Agent Guard entry always follows this instruction, whatever
