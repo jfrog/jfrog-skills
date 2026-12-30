@@ -60,7 +60,8 @@ question or its option descriptions):
 
 On **Yes**, run `jfrog-install-jf-cli.mjs` directly. On **No** (or the
 user selects "Other" and types an out-of-band answer), stop the walk
-and tell the user `/jfrog-init` cannot continue without `jf`.
+and tell the user `/jfrog-init` cannot continue without `jf`, then add
+the Node.js sentence if this walk installed Node.js.
 
 `jfrog-install-jf-cli.mjs` tries npm first (JFrog's own documented
 method, retried against the public registry if a private one fails),
@@ -71,4 +72,5 @@ resolves before reporting success either way. See
 including the one npm trade-off the script can't detect or fix.
 
 After the install runs, re-invoke `jfrog-detect-jf-cli.mjs`. If still
-red, stop and show the raw error verbatim; do not guess at a second fix.
+red, stop and show the raw error verbatim, then the Node.js sentence if
+this walk installed Node.js; do not guess at a second fix.

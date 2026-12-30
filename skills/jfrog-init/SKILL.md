@@ -120,6 +120,10 @@ Non-Claude harnesses need both.
 - **Close with the Final summary.** When Steps 1-4 pass, render the
   [Final summary](#final-summary) checklist — never end on ad-hoc
   "Summary / Changes" status text.
+- **If this walk installed Node.js on macOS or Linux, every message that
+  stops the walk early also includes the Node.js sentence** — the one in
+  `references/node-install-prompt.md` that matches the `Startup file:`
+  line the install printed.
 - **Never store, log, or print an access token** — credentials stay
   inside `jf`'s own process or in-memory for one `fetch` call. Step 7
   stores none: Claude Code's marketplace config and git's credential
@@ -377,9 +381,10 @@ Catalog on the AI Governance server. Settle both, then save them:
    - **Exit 2** with an `invalid project key` line → the project key was
      rejected (this command accepts project keys only): ask for the key
      again as `ai-governance-server.md` says, then run this save command
-     again (once; see that file). Any other exit 2 → show its error line
-     and stop.
-   - **Exit 1** → show its error line and stop.
+     again (once; see that file). Any other exit 2 → show its error line,
+     then the Node.js sentence if this walk installed Node.js, and stop.
+   - **Exit 1** → show its error line, then the Node.js sentence if this
+     walk installed Node.js, and stop.
 
 ## Step 5: JFrog MCP plugin file has a jfrog entry?
 

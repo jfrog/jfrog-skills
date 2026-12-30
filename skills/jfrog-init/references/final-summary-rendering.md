@@ -13,7 +13,8 @@ five-line plain-text list. Three grouped lines cover all five checks:
 - **Project & AI Catalog** — the project-resolution and AI-Catalog-access
   checks, together.
 
-Skip the Node.js setup step — implementation detail, not user-facing.
+The Node.js setup step gets no checklist line. If this walk installed
+Node.js, rule 7 adds a sentence.
 
 **Rules for the checklist:**
 1. Do **not** use the word "done" anywhere in it.
@@ -77,6 +78,33 @@ Skip the Node.js setup step — implementation detail, not user-facing.
    `<ai-governance-host>` and `<jf-host>` are the hosts of the two
    servers' `jpdUrl`s from Step 4's pings; they can be the same host.
 
+7. **When this walk installed Node.js on macOS or Linux**, always add one
+   of these after everything else, by the `Startup file:` line that the
+   install command printed:
+   - `Startup file: <path>`:
+
+     > Node.js is installed, and `<path>` loads it. Quit and reopen your
+     > IDE so the JFrog plugin finds it. If you run the agent in a
+     > terminal, open a new terminal and start it there. Until then the
+     > JFrog plugin's governance checks stay off.
+
+     If it also printed `nvm default: <default>`, add this, where
+     `<version>` is what `node --version` printed:
+
+     > New terminals and your IDE still use nvm's default, `<default>`,
+     > not this Node.js. Before you restart, run
+     > `nvm alias default <version>`.
+
+   - `Startup file: none`, with `Node.js folder: <folder>`:
+
+     > Node.js is installed, but I didn't set up your shell to load it.
+     > Add `<folder>` to your shell's PATH, then quit and reopen your IDE.
+     > If you run the agent in a terminal, open a new terminal and start
+     > it there. Until then the JFrog plugin's governance checks stay off.
+
+   Leave out any earlier warning that Node.js was not found: it is out of
+   date.
+
 **If the user asks why** (troubleshooting reference — not part of the render itself):
 
 Never phrase a ⚠️ line as a failure or as something the user needs to
@@ -120,8 +148,8 @@ has always surfaced, just worded without "pending":
   config` connected, a project chosen in Step 4, an MCP placeholder
   substituted in Step 5, etc.): still the same checklist — the action
   itself isn't called out per-line, ✅ is ✅ regardless of whether it
-  needed fixing this walk.
+  needed fixing this walk. A Node.js install also gets rule 7's sentence.
 - **Anything else red** (Steps 1-4 not all green): one or two sentences
   naming what's blocking and what to do next, no checklist — there's
   nothing to check off yet. Include the raw detector error line if it
-  helps debug, without the JSON wrapper.
+  helps debug, without the JSON wrapper. Rule 7 applies here too.

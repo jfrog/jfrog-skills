@@ -12,7 +12,7 @@ Reference for the Install and List flows of the `jfrog-mcp-management` skill.
   entry.
 - **`npx` arg order:** `--yes`, `--registry "<REGISTRY_URL>"`, the package, then
   agent guard flags. One-off commands:
-  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`. MCP
+  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.42.0`. MCP
   entries: copy your harness file's Full entry shape. Both `--yes` and
   `--registry` MUST precede the package name or `npx` falls back to the default
   registry (404) and may block on a no-TTY prompt.

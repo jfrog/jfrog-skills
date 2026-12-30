@@ -176,7 +176,7 @@ telemetry).
 ## Pre-flight (Install and List → Available to install only)
 
 Read [references/agent-guard-common.md](references/agent-guard-common.md) for the
-canonical invocation (`npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`),
+canonical invocation (`npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.42.0`),
 the `<REGISTRY_URL>` substitution (the npm registry the `@jfrog/agent-guard`
 package comes from), and how to get `<SERVER_ID>` and `<JFROG_PROJECT_KEY>`
 from `setup.json`. Removal and List → Currently installed read only local
@@ -251,7 +251,7 @@ curl/Python, no direct JFrog API calls:
 ```
 npx --yes \
   --registry "<REGISTRY_URL>" \
-  @jfrog/agent-guard@1.35.0 \
+  @jfrog/agent-guard@1.42.0 \
   --inspect \
   --server "<SERVER_ID>" \
   --project "<JFROG_PROJECT_KEY>" \
@@ -439,7 +439,7 @@ confirmation or a follow-up prompt:
 ```
 npx --yes \
   --registry "<REGISTRY_URL>" \
-  @jfrog/agent-guard@1.35.0 \
+  @jfrog/agent-guard@1.42.0 \
   --login \
   --server "<SERVER_ID>" \
   --project "<JFROG_PROJECT_KEY>" \
@@ -519,13 +519,13 @@ Continue serving the user without Agent Guard. Currently installed still proceed
 
 1. Get `<SERVER_ID>` and `<JFROG_PROJECT_KEY>` per Pre-flight.
    `--list-available` does NOT require any existing MCP entry or pre-installed
-   Agent Guard — `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`
+   Agent Guard — `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.42.0`
    fetches it on demand, so this works on a fresh machine too.
 2. Run this ONCE:
 ```
 npx --yes \
   --registry "<REGISTRY_URL>" \
-  @jfrog/agent-guard@1.35.0 \
+  @jfrog/agent-guard@1.42.0 \
   --list-available \
   --project "<JFROG_PROJECT_KEY>" \
   --server "<SERVER_ID>"
