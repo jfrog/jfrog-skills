@@ -7,10 +7,11 @@
   profile. Step 4 saves it only in the AI Governance settings
   (`setup.json`) — nothing about project selection ever
   touches a shell profile. (Two other, unrelated things in this walk
-  *do*: Step 1's `nvm`-based Node install, and Step 2's Plan C fallback
-  when npm itself isn't usable — both append one PATH line to the
-  user's shell rc file, disclosed up front in the install consent
-  prompts, see `node-install-prompt.md` / `jf-cli-install-prompt.md`.
+  *do*: Step 1's `nvm`-based Node install can add a few lines to the
+  user's shell startup file, or create it, and Step 2's Plan C fallback,
+  when npm itself isn't usable, appends one PATH line. Both are disclosed
+  up front in the install consent prompts, see `node-install-prompt.md` /
+  `jf-cli-install-prompt.md`.
   Plans A/B of Step 2 — the common case — don't touch a shell profile
   at all, relying on npm's own global bin directory instead.)
 - Granting AI Catalog roles/permissions — Step 6 only instructs.

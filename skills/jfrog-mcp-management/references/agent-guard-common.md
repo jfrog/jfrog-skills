@@ -2,7 +2,7 @@
 
 Reference for the Install and List flows of the `jfrog-mcp-management` skill.
 Read this before running any
-`npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.35.0` command
+`npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.42.0` command
 (`--list-available`, `--inspect`, `--login`).
 
 Terminology used throughout these skills:
@@ -27,7 +27,7 @@ the two can be the same host or different ones, and neither is derived from
 the other.
 
 Canonical invocation (every catalog / login command; never omit `--registry`):
-`npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`
+`npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.42.0`
 
 `@jfrog/agent-guard` is not published to the public npm registry; resolve it
 with `--registry <REGISTRY_URL>` above rather than the default npm registry.

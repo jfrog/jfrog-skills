@@ -37,7 +37,7 @@ order:
    *Prerequisites* in `../SKILL.md`):
 
 ```bash
-npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.35.0 \
+npx --yes --registry <REGISTRY_URL> @jfrog/agent-guard@1.42.0 \
   --provision-skills-repository --project "<PROJECT>" --server "<SERVER_ID>" [--format json]
 ```
 

@@ -141,7 +141,7 @@ Pick the row matching the user's intent and read that reference file.
   user to confirm the project **key** specifically. Never assume
   `default`, never invent one.
 - **Agent Guard registry.** Catalog discovery and repo provisioning run through
-  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.35.0`.
+  `npx --yes --registry "<REGISTRY_URL>" @jfrog/agent-guard@1.42.0`.
   `<REGISTRY_URL>` is the npm registry that provides the `@jfrog/agent-guard`
   package itself: use `JFROG_AGENT_GUARD_REPO` if set, otherwise
   `https://releases.jfrog.io/artifactory/api/npm/coding-agents-npm/`. Always pass

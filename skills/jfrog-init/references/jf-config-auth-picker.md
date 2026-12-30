@@ -169,7 +169,8 @@ On **Yes** → re-run the same detector that sent you here
 [server-id]` for Step 4 — never the other one). If still red, print
 the same command and the same `AskUserQuestion` again — the loop is
 harmless. On **No** → stop with exactly one sentence: *"OK — run
-`/jfrog-init` again when ready."* Nothing else.
+`/jfrog-init` again when ready."* Add the Node.js sentence if this walk
+installed Node.js. Nothing else.
 
 ## Why a stale token gets the Token branch only
 
@@ -203,7 +204,8 @@ anything else shows the raw `jf rt ping` error without guessing a cause.
   - **Anything else** (connection failed, timeout, unexpected HTTP
     code, reachability itself failed) → **stop.** No fix script. Show
     the raw error line verbatim and tell the user to fix that and
-    re-run `/jfrog-init`.
+    re-run `/jfrog-init`, then add the Node.js sentence if this walk
+    installed Node.js.
 - **Exit 2 (ask)** → multiple servers configured, none marked
   `isDefault`, no server-id passed. **Stop and read
   `references/server-picker.md` in full**, then re-invoke with the

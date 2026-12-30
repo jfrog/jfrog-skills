@@ -9,7 +9,7 @@ the user (see `how-to-ask-user.md` for native tool and fallback rules):
   — where `<note>` is a brief, accurate description of what the tool
   output actually showed (e.g. "isn't installed", "`v16.4.0` is too old
   (need ≥ 18)", "is installed but npx is missing").
-- **Yes**: "Install Node.js now. Adds a line to your shell startup file so future terminals can find it."
+- **Yes**: "Install Node.js now. May add a few lines to your shell startup file, or create it, so new terminals and your IDE can find Node.js."
 - **No**: "Cancel /jfrog-init."
 
 **Do not** mention any install method (nvm, winget), a version manager
@@ -42,14 +42,66 @@ IP, so it routinely 403s behind a corporate NAT; when it fails silently
 (redirected to `/dev/null`), the tag resolves to an empty string, the
 install-script URL collapses to `nvm-sh/nvm//install.sh`, and without
 `-f` that 404 body would get piped straight into `bash`. Bump
-`NVM_TAG` here when nvm ships a new release:
+`NVM_TAG` here when nvm ships a new release.
+
+The lines before `NVM_TAG` choose the startup file. The nvm installer
+writes only to a file that already exists, and it can pick one that the
+user's shell doesn't read at login. An IDE opened from the Dock or a
+launcher reads its PATH from a login shell, so the JFrog hooks would not
+find Node.js after a restart. For shells that can't load nvm, such as
+fish, `/dev/null` tells the installer to write nothing.
+
+The `NVM_DIR` lines choose the folder the way nvm does, and create it,
+because the installer refuses a custom folder that doesn't exist. Run the
+block as one command:
 
 ```bash
-NVM_TAG=v0.40.6 && \
-curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_TAG}/install.sh" | bash && \
-export NVM_DIR="$HOME/.nvm" && [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh" && \
-nvm install --lts && node --version && npx --version
+case "$(uname -s):${SHELL:-bash}" in
+  *zsh) set -- "${ZDOTDIR:-$HOME}/.zshrc" ;;
+  Darwin:*bash) set -- "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile" ;;
+  *bash) set -- "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.profile" ;;
+  */sh|*dash|*ksh) set -- "$HOME/.profile" ;;
+  *) set -- /dev/null ;;
+esac
+STARTUP_FILE="$1"
+[ "$1" != /dev/null ] && [ -e "$PROFILE" ] && set -- "$PROFILE" && STARTUP_FILE="$PROFILE"
+for f in "$@"; do [ -f "$f" ] && STARTUP_FILE="$f" && break; done
+[ -e "$STARTUP_FILE" ] || touch "$STARTUP_FILE"
+[ -n "$NVM_DIR" ] || NVM_DIR="${XDG_CONFIG_HOME:+$XDG_CONFIG_HOME/nvm}"
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+NVM_TAG=v0.40.6 && mkdir -p "$NVM_DIR" && \
+curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_TAG}/install.sh" | PROFILE="$STARTUP_FILE" bash && \
+[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh" && \
+nvm install --lts && node --version && npx --version && \
+if grep -qsE '^[[:space:]]*[^#[:space:]].*/nvm\.sh' "$STARTUP_FILE"; then
+  echo "Startup file: $STARTUP_FILE"
+  [ "$(nvm version default)" = "$(node --version)" ] || echo "nvm default: $(nvm version default)"
+else
+  echo "Startup file: none"
+  echo "Node.js folder: $(dirname "$(command -v node)")"
+fi
 ```
+
+The last lines decide what to tell the user at the end of the walk. Never
+claim more than they say:
+
+- `Startup file: <path>` → "Node.js is installed, and `<path>` loads it.
+  Quit and reopen your IDE so the JFrog plugin finds it. If you run the
+  agent in a terminal, open a new terminal and start it there. Until then
+  the JFrog plugin's governance checks stay off."
+  - Also `nvm default: <default>` → add "New terminals and your IDE still
+    use nvm's default, `<default>`, not this Node.js. Before you restart,
+    run `nvm alias default <version>`." `<version>` is what
+    `node --version` printed.
+- `Startup file: none`, `Node.js folder: <folder>` → "Node.js is
+  installed, but I didn't set up your shell to load it. Add `<folder>` to
+  your shell's PATH, then quit and reopen your IDE. If you run the agent
+  in a terminal, open a new terminal and start it there. Until then the
+  JFrog plugin's governance checks stay off."
+
+Don't say it now, because the walk is silent. The final summary includes it
+(rule 7 in `final-summary-rendering.md`). If the walk stops before the
+final summary, end the message that explains the stop with it.
 
 When it ends with both versions, run Step 1's `report skill jfrog-init start`
 line from `SKILL.md` once (it needs the Node just installed), then go on

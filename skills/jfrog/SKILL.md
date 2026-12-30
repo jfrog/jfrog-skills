@@ -22,7 +22,7 @@ compatibility: >-
   operations; without it, only MCP (Tier 1) is available.
 metadata:
   role: base
-  version: "0.53.0"
+  version: "0.54.0"
 ---
 
 # JFrog Skill
